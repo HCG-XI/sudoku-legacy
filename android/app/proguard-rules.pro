@@ -40,3 +40,12 @@
 -keepclasseswithmembernames class * {
     native <methods>;
 }
+
+# Room / WorkManager / App Startup (pulled in by AdMob SDK 25.5.0).
+# R8 full mode strips reflective constructors (e.g. WorkDatabase_Impl.<init>)
+# causing an immediate launch crash in InitializationProvider.
+-keep class * extends androidx.room.RoomDatabase { public <init>(); }
+-keep class androidx.work.impl.WorkDatabase { *; }
+-keep class androidx.work.impl.WorkDatabase_Impl { *; }
+-keep class * extends androidx.work.ListenableWorker { public <init>(android.content.Context, androidx.work.WorkerParameters); }
+-keep class * extends androidx.startup.Initializer { public <init>(); }
