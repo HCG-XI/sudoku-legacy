@@ -19,6 +19,8 @@ target_sdk = 36
 version_code = 1
 version_name = "0.1.0"
 orientation = "portrait"
+icon_foreground = "assets/icon_fg.png"
+icon_background = "assets/icon_bg.png"
 # SWAP WITH PRODUCTION APP IDs BEFORE PLAY STORE RELEASE.
 # Note: Google's public sample ID (~3347511713) is blocked by MindPalace release checks;
 # these syntactically valid staging IDs pair with official Google Test Ad Unit IDs in core/src/services/mod.rs.
