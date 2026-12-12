@@ -17,6 +17,7 @@
 - **Scope Lock:** Follow `SPEC.md` strictly; enforce all Anti-Features, zero-allocation hot loops, and 2D-only build (`mp_render_2d`).
 - **Execution Scope:** Execute **ONE** phase (or single assigned task), run its Verification Gate, then **STOP** for human review.
 - **Mandatory Handoff (before stopping or if blocked):** Check off `[x]` completed tasks, update the Live Handoff Board, append one row to the Agent Work Log, and run a local `git commit` if the Verification Gate passed.
+- **Engine Feedback (Append-Only):** Whenever you hit a MindPalace bug, doc gap, template/CLI quirk, or workaround, append a concise entry to `ENGINE_FEEDBACK.md`. Do NOT read `ENGINE_FEEDBACK.md` at session start (to save context/quota).
 
 ## 3. Architecture & File Tree
 
@@ -26,34 +27,49 @@
 sudoku_legacy/
 ├── SPEC.md
 ├── PLAN.md
+├── ENGINE_FEEDBACK.md       # Append-only MindPalace engine feedback (do not read on startup)
+├── AGENTS.md                # MindPalace root workflow rules
 ├── mindpalace.toml          # Engine config, AdMob & Play Games v2 feature switches
-├── Cargo.toml
+├── mp_host.json             # Default scene + seed for host/player
+├── Cargo.toml               # Root workspace (`cdylib` Android crate + members `core`, `host`)
+├── .cargo/config.toml       # 16 KB ELF page-size link flags
+├── .agents/skills/mindpalace/
+├── scenes/main.scene.json
+├── schemas/scene.schema.json
+├── android/                 # Engine-owned Gradle shell (`mp build android`; never edit)
 ├── assets/
 │   ├── puzzles/             # Packed 300-puzzle dataset (binary/compact text)
 │   ├── fonts/               # Pixel font (Retro Nokia) + MSDF font (Modern)
 │   └── audio/               # Short OGG/WAV retro beeps, soft clicks, win jingle
-└── src/
-    ├── main.rs              # MindPalace entry point & lifecycle hooks
-    ├── game/
-    │   ├── mod.rs
-    │   ├── board.rs         # 6x6 & 9x9 fixed-size stack arrays (zero-alloc)
-    │   ├── rules.rs         # Validation, manual Check, Notes bitmask, Undo ring buffer
-    │   ├── dataset.rs       # Zero-alloc loader for 300 fixed puzzles
-    │   └── endless.rs       # Deterministic Xoshiro256++ generator + state_hash
-    ├── state/
-    │   ├── mod.rs
-    │   ├── screen.rs        # Screen enum (Menu, DiffSelect, Play, Victory, Settings, HowTo)
-    │   ├── save.rs          # Auto-save serialization & per-mode slots
-    │   └── stats.rs         # Cleared flags, streaks, best times, Endless unlock check
-    ├── ui/
-    │   ├── mod.rs
-    │   ├── theme.rs         # Retro Nokia, Dark Minimal, Classic Paper palettes
-    │   ├── grid_view.rs     # 2D quad batching & MSDF digit/note rendering
-    │   └── screens.rs       # Layout & touch hit-testing for all screens
-    ├── audio/
-    │   └── mod.rs           # Theme-aware SFX + Android haptics wrapper
-    └── services/
-        └── mod.rs           # Play Games v2 (Sign-in/Achievements/Leaderboards) & AdMob
+├── src/
+│   └── lib.rs               # Android `cdylib` entry points (`android_main`, `android_on_create`, lifecycle)
+├── host/
+│   ├── Cargo.toml
+│   └── src/main.rs          # Desktop `mp_runner::host::run::<SudokuLegacy>()` binary
+└── core/
+    ├── Cargo.toml           # Shared `rlib` crate (`sudoku-legacy-core`)
+    └── src/
+        ├── lib.rs           # `SudokuLegacy` `GamePlugin` registration
+        ├── game/
+        │   ├── mod.rs
+        │   ├── board.rs     # 6x6 & 9x9 fixed-size stack arrays (zero-alloc)
+        │   ├── rules.rs     # Validation, manual Check, Notes bitmask, Undo ring buffer
+        │   ├── dataset.rs   # Zero-alloc loader for 300 fixed puzzles
+        │   └── endless.rs   # Deterministic Xoshiro256++ generator + state_hash
+        ├── state/
+        │   ├── mod.rs
+        │   ├── screen.rs    # Screen enum (Menu, DiffSelect, Play, Victory, Settings, HowTo)
+        │   ├── save.rs      # Auto-save serialization & per-mode slots
+        │   └── stats.rs     # Cleared flags, streaks, best times, Endless unlock check
+        ├── ui/
+        │   ├── mod.rs
+        │   ├── theme.rs     # Retro Nokia, Dark Minimal, Classic Paper palettes
+        │   ├── grid_view.rs # 2D quad batching & MSDF digit/note rendering
+        │   └── screens.rs   # Layout & touch hit-testing for all screens
+        ├── audio/
+        │   └── mod.rs       # Theme-aware SFX + Android haptics wrapper
+        └── services/
+            └── mod.rs       # Play Games v2 (Sign-in/Achievements/Leaderboards) & AdMob
 ```
 
 ### Locked Technical Decisions
@@ -77,9 +93,9 @@ sudoku_legacy/
 
 ### Phase 1: Core Sudoku Logic & 300-Puzzle Dataset
 
-- [ ] Implement fixed-size, zero-allocation board representation (`6x6` and `9x9`), `Notes` (`u16` bitmask), and fixed-capacity `Undo` ring buffer in `src/game/board.rs` and `src/game/rules.rs`.
-- [ ] Implement manual `Check` logic (flags wrong user cells without revealing answers, increments `check_count`, detects win) in `src/game/rules.rs`.
-- [ ] Generate/package 300 verified unique-solution puzzles (100 Easy 6x6, 100 Normal 9x9, 100 Hard 9x9) into `assets/puzzles/pack_v1.bin` and implement loader in `src/game/dataset.rs`.
+- [ ] Implement fixed-size, zero-allocation board representation (`6x6` and `9x9`), `Notes` (`u16` bitmask), and fixed-capacity `Undo` ring buffer in `core/src/game/board.rs` and `core/src/game/rules.rs`.
+- [ ] Implement manual `Check` logic (flags wrong user cells without revealing answers, increments `check_count`, detects win) in `core/src/game/rules.rs`.
+- [ ] Generate/package 300 verified unique-solution puzzles (100 Easy 6x6, 100 Normal 9x9, 100 Hard 9x9) into `assets/puzzles/pack_v1.bin` and implement loader in `core/src/game/dataset.rs`.
 - [ ] Add unit tests verifying all 300 puzzles have exactly 1 unique solution and zero-allocation hot-path operations.
 - **Verification Gate:**
   - Commands: `cargo test` and `cargo clippy --all-targets -- -D warnings`
@@ -87,8 +103,8 @@ sudoku_legacy/
 
 ### Phase 2: 2D Grid Rendering, Touch Input & Gameplay Controls
 
-- [ ] Implement 2D grid renderer (thick 2x3 / 3x3 dividers, 5 distinct cell states, MSDF/pixel digits, mini-grid notes) in `src/ui/grid_view.rs`.
-- [ ] Wire touch hit-testing for grid cells, Action Bar (`Check`, `MM:SS` Timer, `Back`), mini toolbar (`Undo`, `Erase`, `Notes`), and dynamic numpad (`1–6` / `1–9`) in `src/ui/screens.rs`.
+- [ ] Implement 2D grid renderer (thick 2x3 / 3x3 dividers, 5 distinct cell states, MSDF/pixel digits, mini-grid notes) in `core/src/ui/grid_view.rs`.
+- [ ] Wire touch hit-testing for grid cells, Action Bar (`Check`, `MM:SS` Timer, `Back`), mini toolbar (`Undo`, `Erase`, `Notes`), and dynamic numpad (`1–6` / `1–9`) in `core/src/ui/screens.rs`.
 - [ ] Implement temporary error highlight flash on `Check` and quiet toast when valid-but-incomplete.
 - **Verification Gate:**
   - Commands: `mp validate .`, `mp preview .`, and `mp snap` (capture 6x6 and 9x9 gameplay frames).
@@ -96,10 +112,10 @@ sudoku_legacy/
 
 ### Phase 3: Screen Flow, Themes, Auto-Save & Android Lifecycle
 
-- [ ] Implement all screens and state transitions in `src/state/screen.rs` and `src/ui/screens.rs` (Main Menu with 4 buttons & conditional `Continue`, Difficulty Select with locked `Endless`, `How to Play`, `Victory Overlay`, `Settings`).
-- [ ] Implement 3 visual themes (`Retro Nokia` default, `Dark Minimal`, `Classic Paper`) and `Pure Classic Mode` toggle in `src/ui/theme.rs`.
-- [ ] Implement `save_v1.bin` auto-save/load (triggered on every move, Pause, and `LostFocus`) and progress tracking in `src/state/save.rs` and `src/state/stats.rs`.
-- [ ] Hook MindPalace Android lifecycle (`LostFocus` -> pause timer, hide grid, flush save) in `src/main.rs`.
+- [ ] Implement all screens and state transitions in `core/src/state/screen.rs` and `core/src/ui/screens.rs` (Main Menu with 4 buttons & conditional `Continue`, Difficulty Select with locked `Endless`, `How to Play`, `Victory Overlay`, `Settings`).
+- [ ] Implement 3 visual themes (`Retro Nokia` default, `Dark Minimal`, `Classic Paper`) and `Pure Classic Mode` toggle in `core/src/ui/theme.rs`.
+- [ ] Implement `save_v1.bin` auto-save/load (triggered on every move, Pause, and `LostFocus`) and progress tracking in `core/src/state/save.rs` and `core/src/state/stats.rs`.
+- [ ] Hook MindPalace Android lifecycle (`LostFocus` -> pause timer, hide grid, flush save) in `src/lib.rs` / `core/src/lib.rs`.
 - **Verification Gate:**
   - Commands: `cargo test`, `mp sim --ticks 600 --json .`, and `mp snap` (all 3 themes).
   - Pass Criteria: Auto-save survives restart, `Continue` enables/disables accurately, all 3 themes render cleanly, deterministic `mp sim` exits `0`.
@@ -107,7 +123,7 @@ sudoku_legacy/
 ### Phase 4: Audio & Haptics
 
 - [ ] Add lightweight audio assets (`assets/audio/`) for retro beeps, modern soft clicks, and win jingle.
-- [ ] Implement theme-aware SFX playback, Mute toggle, and Android haptic feedback (input tap + double-pulse Check error) in `src/audio/mod.rs`.
+- [ ] Implement theme-aware SFX playback, Mute toggle, and Android haptic feedback (input tap + double-pulse Check error) in `core/src/audio/mod.rs`.
 - [ ] Ensure `AudioFocus` pause/resume integrates cleanly with MindPalace lifecycle.
 - **Verification Gate:**
   - Commands: `cargo check` and `mp preview .`
@@ -115,8 +131,8 @@ sudoku_legacy/
 
 ### Phase 5: Deterministic Endless Mode
 
-- [ ] Implement deterministic 9x9 Hard+ puzzle generator using MindPalace `Xoshiro256++` RNG in `src/game/endless.rs`.
-- [ ] Enforce unlock gate (all 300 puzzles cleared) in `src/state/stats.rs` and Difficulty Select UI.
+- [ ] Implement deterministic 9x9 Hard+ puzzle generator using MindPalace `Xoshiro256++` RNG in `core/src/game/endless.rs`.
+- [ ] Enforce unlock gate (all 300 puzzles cleared) in `core/src/state/stats.rs` and Difficulty Select UI.
 - [ ] Implement canonical `state_hash` verification over completed Endless runs for leaderboard integrity.
 - **Verification Gate:**
   - Commands: `cargo test` and `mp sim --ticks 600 --seed 42 --json .`
@@ -126,7 +142,7 @@ sudoku_legacy/
 
 - [ ] **Test Credentials Note:** Use **Google Official Test Ad Unit IDs** (AdMob) and a **local debug/test signing keystore** (`--allow-debug-signing` or local keystore) during implementation and verification so agents never stall waiting for live AdMob or Google Play Console production credentials.
 - [ ] Configure `mindpalace.toml` to enable **Google Play Games v2 (`22.1.0`)** and **AdMob (`25.5.0`)** only (compile out Play Billing & LevelPlay).
-- [ ] Implement Sign-in, Achievements (10-level milestones per difficulty, 5-in-a-row error-free streak, difficulty clears, Endless unlock/milestones), and Leaderboards in `src/services/mod.rs`.
+- [ ] Implement Sign-in, Achievements (10-level milestones per difficulty, 5-in-a-row error-free streak, difficulty clears, Endless unlock/milestones), and Leaderboards in `core/src/services/mod.rs`.
 - [ ] Wire AdMob post-puzzle Break Time interstitial (1 per completed puzzle) and Settings -> `Watch an Ad` button; verify zero banners/mid-game ads.
 - [ ] Build release Android APK/AAB and verify 16 KB page-size alignment.
 - **Verification Gate:**
@@ -138,3 +154,4 @@ sudoku_legacy/
 | Session | Agent | Phase/Task | Files Touched | Verification | Notes/Blockers |
 | ----- | ----- | ----- | ----- | ----- | ----- |
 | 1 | Antigravity | Phase 0 — Environment & MindPalace Setup | `PLAN.md`, `Cargo.toml`, `Cargo.lock`, `core/`, `host/`, `src/lib.rs`, `mindpalace.toml`, `mp_host.json`, `scenes/main.scene.json`, `schemas/scene.schema.json`, `android/`, `.cargo/config.toml`, `AGENTS.md`, `.agents/`, `.gitignore` | `mp doctor` (ok, NVIDIA RTX 3050 Vulkan), `cargo check --workspace` (exit 0), `cargo tree -i mp_render_3d` (excluded), `mp validate . --json` (ok), `mp snap` (ok, 569368 non-bg px), `mp preview .` (launched cleanly) | Installed `alsa-lib-devel`, `rust 1.100.0`, `cargo 1.100.0`, `clippy 0.1.100`, `rustfmt 1.11.0` via dnf; built `mp_cli` from source (`/home/hcg-xii/.cargo/bin/mp`). `rustup` Android targets + `cargo-ndk` deferred until Phase 6 Android build. |
+| 2 | Antigravity | Pre-Phase 1 Housekeeping | `ENGINE_FEEDBACK.md`, `.agents/skills/mindpalace/SKILL.md`, `PLAN.md` | `git status` clean after commit | Created `ENGINE_FEEDBACK.md` with 3 Phase 0 entries; fixed `SKILL.md` YAML frontmatter locally; aligned `PLAN.md` file tree & phase paths to `core/`, `host/`, `src/lib.rs` and added Engine Feedback rule. |

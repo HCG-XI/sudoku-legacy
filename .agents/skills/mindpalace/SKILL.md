@@ -1,3 +1,10 @@
+---
+name: mindpalace
+description: >-
+  MindPalace game engine task routing table for Rust gameplay, scenes/UI,
+  audio/FX, Play Services/monetization, and Android release builds.
+---
+
 # MindPalace skill pack — routing table
 
 pack_version: 14
