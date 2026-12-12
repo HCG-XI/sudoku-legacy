@@ -1,13 +1,17 @@
-//! Screen touch hit-testing, gameplay input state machine, and MindPalace fixed systems.
+//! Screen navigation, touch hit-testing, auto-save triggers, and MindPalace fixed systems.
 
 use mp_runtime::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use crate::game::{CheckResult, Difficulty, PuzzleSession, load_board};
+use crate::game::{CheckResult, Difficulty, PUZZLES_PER_DIFFICULTY, PuzzleSession, load_board};
+use crate::state::{SAVE_MAX_BYTES, SaveData, Screen, VictoryInfo};
 use crate::ui::grid_view::{
-    BACK_RECT, CHECK_RECT, ERASE_RECT, GRID_LEFT, GRID_SIDE, GRID_TOP, GridViewEntities,
-    GridViewState, NOTES_RECT, PAUSE_RECT, ToastKind, UNDO_RECT, numpad_rect,
+    AllViewEntities, AppViewState, BACK_RECT, CHECK_RECT, ERASE_RECT, GRID_LEFT, GRID_SIDE,
+    GRID_TOP, MENU_BACK_RECT, NOTES_RECT, PAUSE_RECT, SETTINGS_BACK_RECT, ToastKind, UNDO_RECT,
+    VICTORY_MENU_RECT, VICTORY_NEXT_RECT, diff_btn_rect, main_menu_btn_rect, numpad_rect,
+    settings_btn_rect, theme_chip_rect,
 };
+use crate::ui::theme::ThemeId;
 
 /// Duration of temporary error highlight flash after manual `Check` (`1.5s` at `60 Hz`).
 pub const ERROR_FLASH_TICKS: u16 = 90;
@@ -15,9 +19,33 @@ pub const ERROR_FLASH_TICKS: u16 = 90;
 /// Duration of non-blocking toast messages (`2.5s` at `60 Hz`).
 pub const TOAST_TICKS: u16 = 150;
 
-/// Interactive actions produced by touch hit-testing on the gameplay screen.
+/// Interactive actions produced by touch hit-testing across all screens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UiAction {
+    // Main Menu
+    MenuContinue,
+    MenuPlayNew,
+    MenuHowTo,
+    MenuSettings,
+
+    // Difficulty Select / Shared Back
+    SelectDifficulty(Difficulty),
+    NavigateBack,
+
+    // Settings
+    ToggleAudio,
+    ToggleHaptics,
+    SetTheme(ThemeId),
+    TogglePureClassic,
+    SettingsLeaderboard,
+    SettingsAchievements,
+    SettingsWatchAd,
+
+    // Victory
+    VictoryNext,
+    VictoryMenu,
+
+    // Gameplay
     SelectCell(usize),
     PressDigit(u8),
     Check,
@@ -31,6 +59,9 @@ pub enum UiAction {
 /// Serializable snapshot component mirroring [`GameplayState`] for deterministic `mp sim` hashes.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct GameplaySnapshot {
+    pub screen: u8,
+    pub theme: u8,
+    pub pure_classic: bool,
     pub difficulty: u8,
     pub puzzle_index: u16,
     pub selected_cell: Option<u8>,
@@ -38,13 +69,16 @@ pub struct GameplaySnapshot {
     pub paused: bool,
     pub check_count: u32,
     pub solved: bool,
+    pub cleared_total: u16,
     pub touches_handled: u32,
     pub board_hash: u64,
 }
 
-/// Runtime gameplay state attached to the `"director"` entity (non-allocating).
+/// Complete runtime application controller attached to the `"director"` entity (non-allocating).
 #[derive(Clone, Debug)]
 pub struct GameplayState {
+    pub screen: Screen,
+    pub save: SaveData,
     pub session: PuzzleSession,
     pub selected_cell: Option<usize>,
     pub notes_mode: bool,
@@ -53,17 +87,23 @@ pub struct GameplayState {
     pub error_flash_ticks: u16,
     pub toast_ticks: u16,
     pub toast_kind: ToastKind,
-    pub entities: Option<GridViewEntities>,
+    pub victory_info: Option<VictoryInfo>,
+    pub entities: Option<AllViewEntities>,
     pub visual_dirty: bool,
     pub displayed_secs: u64,
     pub touches_handled: u32,
+    pub pending_save_buf: [u8; SAVE_MAX_BYTES],
+    pub pending_save_len: usize,
+    pub save_dirty: bool,
 }
 
 impl GameplayState {
-    /// Creates a new gameplay state for `difficulty` and `puzzle_index`.
+    /// Creates a new application state starting on `Screen::MainMenu` with default `SaveData`.
     pub fn new(difficulty: Difficulty, puzzle_index: usize) -> Self {
         let board = load_board(difficulty, puzzle_index).expect("valid built-in puzzle");
         Self {
+            screen: Screen::MainMenu,
+            save: SaveData::default(),
             session: PuzzleSession::new(board),
             selected_cell: None,
             notes_mode: false,
@@ -72,103 +112,322 @@ impl GameplayState {
             error_flash_ticks: 0,
             toast_ticks: 0,
             toast_kind: ToastKind::None,
+            victory_info: None,
             entities: None,
             visual_dirty: true,
             displayed_secs: 0,
             touches_handled: 0,
+            pending_save_buf: [0u8; SAVE_MAX_BYTES],
+            pending_save_len: 0,
+            save_dirty: false,
+        }
+    }
+
+    /// Encodes `self.save` into the fixed `pending_save_buf` with zero heap allocations.
+    pub fn encode_pending_save(&mut self) {
+        if self.screen == Screen::Gameplay && !self.session.board.solved {
+            self.save
+                .store_session(&self.session, self.displayed_secs as u32, 0);
+        }
+        self.pending_save_len = self.save.encode_into(&mut self.pending_save_buf);
+        self.save_dirty = true;
+    }
+
+    /// Handles Android `LostFocus` / `Pause`: pauses gameplay timer, hides grid, flushes auto-save.
+    pub fn handle_focus_lost(&mut self) {
+        if self.screen == Screen::Gameplay && !self.session.board.solved {
+            self.paused = true;
+            self.toast_kind = ToastKind::Paused;
+            self.toast_ticks = TOAST_TICKS;
+            self.visual_dirty = true;
+        }
+        self.encode_pending_save();
+    }
+
+    /// Handles Android hardware/gesture Back press; returns `false` if on `MainMenu` (exit to home).
+    pub fn handle_back_press(&mut self) -> bool {
+        match self.screen {
+            Screen::MainMenu => false,
+            Screen::DifficultySelect { .. } | Screen::HowToPlay | Screen::Settings => {
+                self.toast_kind = ToastKind::None;
+                self.toast_ticks = 0;
+                self.screen = Screen::MainMenu;
+                self.visual_dirty = true;
+                true
+            }
+            Screen::Gameplay => {
+                self.apply_action(UiAction::Back);
+                true
+            }
+            Screen::Victory => {
+                self.apply_action(UiAction::VictoryMenu);
+                true
+            }
+        }
+    }
+
+    /// Applies decoded `save_v1.bin` bytes on startup/resume.
+    pub fn apply_save_bytes(&mut self, bytes: &[u8]) -> bool {
+        let Ok(decoded) = SaveData::decode_from(bytes) else {
+            return false;
+        };
+        self.save = decoded;
+        self.visual_dirty = true;
+        true
+    }
+
+    fn load_new_puzzle(&mut self, difficulty: Difficulty, index: usize) {
+        if let Ok(board) = load_board(difficulty, index) {
+            self.session = PuzzleSession::new(board);
+            self.selected_cell = None;
+            self.notes_mode = false;
+            self.paused = false;
+            self.elapsed_ticks = 0;
+            self.displayed_secs = 0;
+            self.error_flash_ticks = 0;
+            self.toast_kind = ToastKind::None;
+            self.toast_ticks = 0;
+            self.victory_info = None;
+            self.screen = Screen::Gameplay;
+            self.visual_dirty = true;
+            self.encode_pending_save();
         }
     }
 
     /// Applies one decoded [`UiAction`] with zero heap allocation.
     pub fn apply_action(&mut self, action: UiAction) {
-        if self.paused && action != UiAction::Pause {
-            return;
-        }
-        match action {
-            UiAction::Pause => {
-                self.paused = !self.paused;
-                if self.paused {
-                    self.toast_kind = ToastKind::Paused;
-                    self.toast_ticks = TOAST_TICKS;
-                } else {
-                    self.toast_kind = ToastKind::None;
-                    self.toast_ticks = 0;
-                }
-                self.visual_dirty = true;
-            }
-            UiAction::SelectCell(idx) => {
-                if idx < self.session.board.cell_count() {
-                    self.selected_cell = Some(idx);
-                    self.visual_dirty = true;
-                }
-            }
-            UiAction::ToggleNotes => {
-                self.notes_mode = !self.notes_mode;
-                self.visual_dirty = true;
-            }
-            UiAction::PressDigit(digit) => {
-                if let Some(idx) = self.selected_cell {
-                    let changed = if self.notes_mode {
-                        self.session.toggle_note(idx, digit)
-                    } else {
-                        self.session.set_digit(idx, digit)
-                    };
-                    if changed {
+        match self.screen {
+            Screen::MainMenu => match action {
+                UiAction::MenuContinue => {
+                    if self.save.has_any_in_progress() {
+                        self.screen = Screen::DifficultySelect {
+                            continue_only: true,
+                        };
                         self.visual_dirty = true;
                     }
                 }
-            }
-            UiAction::Erase => {
-                if let Some(idx) = self.selected_cell
-                    && self.session.erase_cell(idx)
-                {
+                UiAction::MenuPlayNew => {
+                    self.screen = Screen::DifficultySelect {
+                        continue_only: false,
+                    };
+                    self.visual_dirty = true;
+                }
+                UiAction::MenuHowTo => {
+                    self.screen = Screen::HowToPlay;
+                    self.visual_dirty = true;
+                }
+                UiAction::MenuSettings => {
+                    self.toast_kind = ToastKind::None;
+                    self.toast_ticks = 0;
+                    self.screen = Screen::Settings;
+                    self.visual_dirty = true;
+                }
+                _ => {}
+            },
+            Screen::DifficultySelect { continue_only } => match action {
+                UiAction::NavigateBack => {
+                    self.screen = Screen::MainMenu;
+                    self.visual_dirty = true;
+                }
+                UiAction::SelectDifficulty(diff) => {
+                    if continue_only {
+                        if let Some((session, secs)) = self.save.restore_session(diff) {
+                            self.session = session;
+                            self.selected_cell = None;
+                            self.notes_mode = false;
+                            self.paused = false;
+                            self.elapsed_ticks = u64::from(secs) * 60;
+                            self.displayed_secs = u64::from(secs);
+                            self.error_flash_ticks = 0;
+                            self.toast_kind = ToastKind::None;
+                            self.toast_ticks = 0;
+                            self.victory_info = None;
+                            self.screen = Screen::Gameplay;
+                            self.visual_dirty = true;
+                        }
+                    } else if diff == Difficulty::Endless {
+                        if self.save.progress.is_endless_unlocked() {
+                            // Phase 5 adds deterministic Endless generation.
+                            self.toast_kind = ToastKind::ComingSoon("ENDLESS IN PHASE 5");
+                            self.toast_ticks = TOAST_TICKS;
+                            self.visual_dirty = true;
+                        }
+                    } else {
+                        let next_idx = self.save.progress.next_uncleared_index(diff);
+                        self.load_new_puzzle(diff, next_idx);
+                    }
+                }
+                _ => {}
+            },
+            Screen::HowToPlay => {
+                if action == UiAction::NavigateBack {
+                    self.screen = Screen::MainMenu;
                     self.visual_dirty = true;
                 }
             }
-            UiAction::Undo => {
-                if self.session.undo() {
+            Screen::Settings => match action {
+                UiAction::ToggleAudio => {
+                    self.save.settings.audio_enabled = !self.save.settings.audio_enabled;
                     self.visual_dirty = true;
+                    self.encode_pending_save();
                 }
-            }
-            UiAction::Check => {
-                match self.session.check() {
-                    CheckResult::Errors { wrong_count } => {
-                        self.error_flash_ticks = ERROR_FLASH_TICKS;
-                        self.toast_kind = ToastKind::Errors(wrong_count);
-                        self.toast_ticks = TOAST_TICKS;
-                    }
-                    CheckResult::ValidIncomplete => {
-                        self.error_flash_ticks = 0;
-                        self.toast_kind = ToastKind::ValidIncomplete;
-                        self.toast_ticks = TOAST_TICKS;
-                    }
-                    CheckResult::Won => {
-                        self.error_flash_ticks = 0;
-                        self.toast_kind = ToastKind::Won;
-                        self.toast_ticks = TOAST_TICKS.saturating_mul(2);
-                    }
+                UiAction::ToggleHaptics => {
+                    self.save.settings.haptics_enabled = !self.save.settings.haptics_enabled;
+                    self.visual_dirty = true;
+                    self.encode_pending_save();
                 }
-                self.visual_dirty = true;
-            }
-            UiAction::Back => {
-                // Phase 2 preview control: cycle Easy (6x6) / Normal (9x9) / Hard (9x9)
-                // until Phase 3 wires full Menu & Difficulty Select navigation.
-                let next_diff = match self.session.board.difficulty {
-                    Difficulty::Normal => Difficulty::Easy,
-                    Difficulty::Easy => Difficulty::Hard,
-                    Difficulty::Hard | Difficulty::Endless => Difficulty::Normal,
-                };
-                if let Ok(board) = load_board(next_diff, 0) {
-                    self.session = PuzzleSession::new(board);
-                    self.selected_cell = None;
-                    self.notes_mode = false;
-                    self.paused = false;
-                    self.elapsed_ticks = 0;
-                    self.displayed_secs = 0;
-                    self.error_flash_ticks = 0;
-                    self.toast_kind = ToastKind::ModeSwitched(next_diff);
+                UiAction::SetTheme(theme) => {
+                    self.save.settings.theme = theme;
+                    self.visual_dirty = true;
+                    self.encode_pending_save();
+                }
+                UiAction::TogglePureClassic => {
+                    self.save.settings.pure_classic = !self.save.settings.pure_classic;
+                    self.visual_dirty = true;
+                    self.encode_pending_save();
+                }
+                UiAction::SettingsLeaderboard => {
+                    self.toast_kind = ToastKind::ComingSoon("PLAY GAMES IN PHASE 6");
                     self.toast_ticks = TOAST_TICKS;
                     self.visual_dirty = true;
+                }
+                UiAction::SettingsAchievements => {
+                    self.toast_kind = ToastKind::ComingSoon("ACHIEVEMENTS IN PHASE 6");
+                    self.toast_ticks = TOAST_TICKS;
+                    self.visual_dirty = true;
+                }
+                UiAction::SettingsWatchAd => {
+                    self.toast_kind = ToastKind::ComingSoon("ADMOB IN PHASE 6");
+                    self.toast_ticks = TOAST_TICKS;
+                    self.visual_dirty = true;
+                }
+                UiAction::NavigateBack => {
+                    self.toast_kind = ToastKind::None;
+                    self.toast_ticks = 0;
+                    self.screen = Screen::MainMenu;
+                    self.visual_dirty = true;
+                }
+                _ => {}
+            },
+            Screen::Victory => match action {
+                UiAction::VictoryNext => {
+                    let info = self.victory_info.unwrap_or_default();
+                    let diff = if info.difficulty == Difficulty::Endless {
+                        Difficulty::Hard
+                    } else {
+                        info.difficulty
+                    };
+                    let cleared = self.save.progress.cleared_count(diff) as usize;
+                    let next_idx = if cleared >= PUZZLES_PER_DIFFICULTY {
+                        (info.puzzle_index as usize + 1) % PUZZLES_PER_DIFFICULTY
+                    } else {
+                        self.save.progress.next_uncleared_index(diff)
+                    };
+                    self.load_new_puzzle(diff, next_idx);
+                }
+                UiAction::VictoryMenu => {
+                    self.victory_info = None;
+                    self.toast_kind = ToastKind::None;
+                    self.toast_ticks = 0;
+                    self.screen = Screen::MainMenu;
+                    self.visual_dirty = true;
+                }
+                _ => {}
+            },
+            Screen::Gameplay => {
+                if self.paused && action != UiAction::Pause {
+                    return;
+                }
+                match action {
+                    UiAction::Pause => {
+                        self.paused = !self.paused;
+                        if self.paused {
+                            self.toast_kind = ToastKind::Paused;
+                            self.toast_ticks = TOAST_TICKS;
+                            self.encode_pending_save();
+                        } else {
+                            self.toast_kind = ToastKind::None;
+                            self.toast_ticks = 0;
+                        }
+                        self.visual_dirty = true;
+                    }
+                    UiAction::SelectCell(idx) => {
+                        if idx < self.session.board.cell_count() {
+                            self.selected_cell = Some(idx);
+                            self.visual_dirty = true;
+                        }
+                    }
+                    UiAction::ToggleNotes => {
+                        self.notes_mode = !self.notes_mode;
+                        self.visual_dirty = true;
+                    }
+                    UiAction::PressDigit(digit) => {
+                        if let Some(idx) = self.selected_cell {
+                            let changed = if self.notes_mode {
+                                self.session.toggle_note(idx, digit)
+                            } else {
+                                self.session.set_digit(idx, digit)
+                            };
+                            if changed {
+                                self.visual_dirty = true;
+                                self.encode_pending_save();
+                            }
+                        }
+                    }
+                    UiAction::Erase => {
+                        if let Some(idx) = self.selected_cell
+                            && self.session.erase_cell(idx)
+                        {
+                            self.visual_dirty = true;
+                            self.encode_pending_save();
+                        }
+                    }
+                    UiAction::Undo => {
+                        if self.session.undo() {
+                            self.visual_dirty = true;
+                            self.encode_pending_save();
+                        }
+                    }
+                    UiAction::Check => {
+                        match self.session.check() {
+                            CheckResult::Errors { wrong_count } => {
+                                self.error_flash_ticks = ERROR_FLASH_TICKS;
+                                self.toast_kind = ToastKind::Errors(wrong_count);
+                                self.toast_ticks = TOAST_TICKS;
+                                self.encode_pending_save();
+                            }
+                            CheckResult::ValidIncomplete => {
+                                self.error_flash_ticks = 0;
+                                self.toast_kind = ToastKind::ValidIncomplete;
+                                self.toast_ticks = TOAST_TICKS;
+                                self.encode_pending_save();
+                            }
+                            CheckResult::Won => {
+                                let diff = self.session.board.difficulty;
+                                let idx = self.session.board.puzzle_index;
+                                let checks = self.session.board.check_count;
+                                let secs = self.displayed_secs as u32;
+                                let info = self.save.progress.record_win(diff, idx, secs, checks);
+                                self.save.clear_slot(diff);
+                                self.victory_info = Some(info);
+                                self.error_flash_ticks = 0;
+                                self.toast_kind = ToastKind::None;
+                                self.toast_ticks = 0;
+                                self.screen = Screen::Victory;
+                                self.encode_pending_save();
+                            }
+                        }
+                        self.visual_dirty = true;
+                    }
+                    UiAction::Back => {
+                        self.encode_pending_save();
+                        self.paused = false;
+                        self.toast_kind = ToastKind::None;
+                        self.toast_ticks = 0;
+                        self.screen = Screen::MainMenu;
+                        self.visual_dirty = true;
+                    }
+                    _ => {}
                 }
             }
         }
@@ -176,7 +435,7 @@ impl GameplayState {
 
     /// Advances 60 Hz timer, error flash decay, and toast countdown.
     pub fn tick(&mut self) {
-        if !self.paused && !self.session.board.solved {
+        if self.screen == Screen::Gameplay && !self.paused && !self.session.board.solved {
             self.elapsed_ticks = self.elapsed_ticks.saturating_add(1);
             let secs = self.elapsed_ticks / 60;
             if secs != self.displayed_secs {
@@ -209,7 +468,23 @@ impl GameplayState {
             hash ^= u64::from(self.session.board.notes[i]);
             hash = hash.wrapping_mul(0x0100_0000_01b3);
         }
+        let screen_id = match self.screen {
+            Screen::MainMenu => 0,
+            Screen::DifficultySelect {
+                continue_only: false,
+            } => 1,
+            Screen::DifficultySelect {
+                continue_only: true,
+            } => 2,
+            Screen::Gameplay => 3,
+            Screen::Victory => 4,
+            Screen::HowToPlay => 5,
+            Screen::Settings => 6,
+        };
         GameplaySnapshot {
+            screen: screen_id,
+            theme: self.save.settings.theme as u8,
+            pure_classic: self.save.settings.pure_classic,
             difficulty: self.session.board.difficulty as u8,
             puzzle_index: self.session.board.puzzle_index,
             selected_cell: self.selected_cell.map(|i| i as u8),
@@ -217,13 +492,115 @@ impl GameplayState {
             paused: self.paused,
             check_count: self.session.board.check_count,
             solved: self.session.board.solved,
+            cleared_total: self.save.progress.total_fixed_cleared(),
             touches_handled: self.touches_handled,
             board_hash: hash,
         }
     }
 }
 
-/// Maps logical canvas touch `(x, y)` to a [`UiAction`], respecting grid size and pause state.
+/// Maps logical canvas touch `(x, y)` to a [`UiAction`] for any active [`Screen`].
+pub fn hit_test_screen(
+    screen: Screen,
+    save: &SaveData,
+    difficulty: Difficulty,
+    paused: bool,
+    x: f32,
+    y: f32,
+) -> Option<UiAction> {
+    match screen {
+        Screen::MainMenu => {
+            if main_menu_btn_rect(0).contains(x, y) && save.has_any_in_progress() {
+                return Some(UiAction::MenuContinue);
+            }
+            if main_menu_btn_rect(1).contains(x, y) {
+                return Some(UiAction::MenuPlayNew);
+            }
+            if main_menu_btn_rect(2).contains(x, y) {
+                return Some(UiAction::MenuHowTo);
+            }
+            if main_menu_btn_rect(3).contains(x, y) {
+                return Some(UiAction::MenuSettings);
+            }
+            None
+        }
+        Screen::DifficultySelect { continue_only } => {
+            let tiers = [
+                Difficulty::Easy,
+                Difficulty::Normal,
+                Difficulty::Hard,
+                Difficulty::Endless,
+            ];
+            for (idx, diff) in tiers.iter().enumerate() {
+                if diff_btn_rect(idx).contains(x, y) {
+                    let enabled = if continue_only {
+                        save.slot_in_progress(*diff)
+                    } else if *diff == Difficulty::Endless {
+                        save.progress.is_endless_unlocked()
+                    } else {
+                        true
+                    };
+                    if enabled {
+                        return Some(UiAction::SelectDifficulty(*diff));
+                    }
+                    return None;
+                }
+            }
+            if MENU_BACK_RECT.contains(x, y) {
+                return Some(UiAction::NavigateBack);
+            }
+            None
+        }
+        Screen::HowToPlay => {
+            if MENU_BACK_RECT.contains(x, y) {
+                Some(UiAction::NavigateBack)
+            } else {
+                None
+            }
+        }
+        Screen::Settings => {
+            if settings_btn_rect(0).contains(x, y) {
+                return Some(UiAction::ToggleAudio);
+            }
+            if settings_btn_rect(1).contains(x, y) {
+                return Some(UiAction::ToggleHaptics);
+            }
+            for i in 0..3 {
+                if theme_chip_rect(i).contains(x, y) {
+                    return Some(UiAction::SetTheme(ThemeId::from_u8(i as u8)));
+                }
+            }
+            if settings_btn_rect(2).contains(x, y) {
+                return Some(UiAction::TogglePureClassic);
+            }
+            if settings_btn_rect(3).contains(x, y) {
+                return Some(UiAction::SettingsLeaderboard);
+            }
+            if settings_btn_rect(4).contains(x, y) {
+                return Some(UiAction::SettingsAchievements);
+            }
+            if settings_btn_rect(5).contains(x, y) {
+                return Some(UiAction::SettingsWatchAd);
+            }
+            if SETTINGS_BACK_RECT.contains(x, y) {
+                return Some(UiAction::NavigateBack);
+            }
+            None
+        }
+        Screen::Victory => {
+            if VICTORY_NEXT_RECT.contains(x, y) {
+                return Some(UiAction::VictoryNext);
+            }
+            if VICTORY_MENU_RECT.contains(x, y) {
+                return Some(UiAction::VictoryMenu);
+            }
+            None
+        }
+        Screen::Gameplay => hit_test(difficulty, paused, x, y),
+    }
+}
+
+/// Maps logical canvas touch `(x, y)` on `Screen::Gameplay` to a [`UiAction`].
 pub fn hit_test(difficulty: Difficulty, paused: bool, x: f32, y: f32) -> Option<UiAction> {
     if PAUSE_RECT.contains(x, y) {
         return Some(UiAction::Pause);
@@ -307,7 +684,7 @@ fn populate_demo_state(state: &mut GameplayState) {
     }
 }
 
-/// Idempotent initialization attaching [`GameplayState`] and spawning [`GridViewEntities`] once.
+/// Idempotent initialization attaching [`GameplayState`] and spawning [`AllViewEntities`] once.
 pub fn initialize_gameplay(app: &mut GameApp) {
     let Some(dir_entity) = app.find_named("director").and_then(|id| app.entity(id)) else {
         return;
@@ -330,20 +707,34 @@ pub fn initialize_gameplay(app: &mut GameApp) {
     };
 
     let mut state = GameplayState::new(difficulty, 0);
+    if app.find_named("start_gameplay").is_some() || app.find_named("demo_notes").is_some() {
+        state.screen = Screen::Gameplay;
+    }
+    if app.find_named("theme_dark").is_some() {
+        state.save.settings.theme = ThemeId::DarkMinimal;
+    } else if app.find_named("theme_paper").is_some() {
+        state.save.settings.theme = ThemeId::ClassicPaper;
+    }
+    if app.find_named("pure_classic").is_some() {
+        state.save.settings.pure_classic = true;
+    }
     if app.find_named("demo_notes").is_some() {
         populate_demo_state(&mut state);
     }
 
-    let entities = GridViewEntities::spawn_all(app);
+    let entities = AllViewEntities::spawn_all(app);
     entities.sync(
         app,
-        GridViewState {
+        AppViewState {
+            screen: state.screen,
+            save: &state.save,
             board: &state.session.board,
             selected_cell: state.selected_cell,
             notes_mode: state.notes_mode,
             paused: state.paused,
             elapsed_secs: state.displayed_secs,
             toast_kind: state.toast_kind,
+            victory_info: state.victory_info,
         },
     );
     state.visual_dirty = false;
@@ -356,36 +747,59 @@ pub fn initialize_gameplay(app: &mut GameApp) {
         .insert(dir_entity, (state, snap));
 }
 
-/// Ingests logical canvas touches (`TouchPhase::Down`) and updates [`GameplayState`].
+/// Ingests logical canvas touches (`TouchPhase::Down`) across all screens.
 pub fn process_gameplay_input(app: &mut GameApp) {
     let Some(dir_entity) = app.find_named("director").and_then(|id| app.entity(id)) else {
         return;
     };
-    let touch_len = app.touch_events().len();
-    if touch_len == 0 {
+    if app.touch_events().is_empty() {
         return;
     }
 
-    let (difficulty, paused) = {
+    let (mut screen, save, mut diff, mut paused) = {
         let world = app.world().world();
         let Ok(state) = world.get::<&GameplayState>(dir_entity) else {
             return;
         };
-        (state.session.board.difficulty, state.paused)
+        (
+            state.screen,
+            state.save,
+            state.session.board.difficulty,
+            state.paused,
+        )
     };
 
-    // Collect actions on stack array (max 16 touches per tick) with zero heap allocations.
     let mut actions = [None; 16];
     let mut action_count = 0usize;
-    let mut current_paused = paused;
-    let current_diff = difficulty;
 
     for ev in app.touch_events().iter().take(16) {
         if ev.phase == TouchPhase::Down
-            && let Some(action) = hit_test(current_diff, current_paused, ev.x, ev.y)
+            && let Some(action) = hit_test_screen(screen, &save, diff, paused, ev.x, ev.y)
         {
-            if action == UiAction::Pause {
-                current_paused = !current_paused;
+            match action {
+                UiAction::Pause => paused = !paused,
+                UiAction::MenuContinue => {
+                    screen = Screen::DifficultySelect {
+                        continue_only: true,
+                    };
+                }
+                UiAction::MenuPlayNew => {
+                    screen = Screen::DifficultySelect {
+                        continue_only: false,
+                    };
+                }
+                UiAction::MenuHowTo => screen = Screen::HowToPlay,
+                UiAction::MenuSettings => screen = Screen::Settings,
+                UiAction::NavigateBack | UiAction::Back | UiAction::VictoryMenu => {
+                    screen = Screen::MainMenu;
+                    paused = false;
+                }
+                UiAction::SelectDifficulty(d) if d != Difficulty::Endless => {
+                    diff = d;
+                    screen = Screen::Gameplay;
+                    paused = false;
+                }
+                _ => {}
             }
             actions[action_count] = Some(action);
             action_count += 1;
@@ -439,12 +853,15 @@ pub fn sync_gameplay_render(app: &mut GameApp) {
         state.entities.map(|entities| {
             (
                 entities,
+                state.screen,
+                state.save,
                 state.session.board,
                 state.selected_cell,
                 state.notes_mode,
                 state.paused,
                 state.displayed_secs,
                 state.toast_kind,
+                state.victory_info,
                 state.to_snapshot(),
             )
         })
@@ -452,24 +869,30 @@ pub fn sync_gameplay_render(app: &mut GameApp) {
 
     if let Some((
         entities,
+        screen,
+        save,
         board,
         selected_cell,
         notes_mode,
         paused,
         displayed_secs,
         toast_kind,
+        victory_info,
         snapshot,
     )) = dirty_payload
     {
         entities.sync(
             app,
-            GridViewState {
+            AppViewState {
+                screen,
+                save: &save,
                 board: &board,
                 selected_cell,
                 notes_mode,
                 paused,
                 elapsed_secs: displayed_secs,
                 toast_kind,
+                victory_info,
             },
         );
         if let Ok(mut snap) = app
@@ -480,4 +903,76 @@ pub fn sync_gameplay_render(app: &mut GameApp) {
             *snap = snapshot;
         }
     }
+}
+
+/// Invoked on Android `FocusLost`/`Pause`/`Stop`: pauses timer, hides grid, and prepares auto-save.
+pub fn on_focus_lost(app: &mut GameApp) {
+    let Some(dir_entity) = app.find_named("director").and_then(|id| app.entity(id)) else {
+        return;
+    };
+    if let Ok(mut state) = app
+        .world_mut()
+        .world_mut()
+        .get::<&mut GameplayState>(dir_entity)
+    {
+        state.handle_focus_lost();
+    }
+    sync_gameplay_render(app);
+}
+
+/// Invoked on Android `BackPress`: returns `false` when already at `MainMenu` (caller exits home).
+pub fn on_back_press(app: &mut GameApp) -> bool {
+    let Some(dir_entity) = app.find_named("director").and_then(|id| app.entity(id)) else {
+        return false;
+    };
+    let handled = if let Ok(mut state) = app
+        .world_mut()
+        .world_mut()
+        .get::<&mut GameplayState>(dir_entity)
+    {
+        state.handle_back_press()
+    } else {
+        false
+    };
+    if handled {
+        sync_gameplay_render(app);
+    }
+    handled
+}
+
+/// Copies pending encoded `save_v1.bin` bytes into `out` if dirty, clearing the dirty flag.
+pub fn take_pending_save(app: &mut GameApp, out: &mut [u8; SAVE_MAX_BYTES]) -> Option<usize> {
+    let dir_entity = app.find_named("director").and_then(|id| app.entity(id))?;
+    let mut state = app
+        .world_mut()
+        .world_mut()
+        .get::<&mut GameplayState>(dir_entity)
+        .ok()?;
+    if !state.save_dirty || state.pending_save_len == 0 {
+        return None;
+    }
+    let len = state.pending_save_len;
+    out[..len].copy_from_slice(&state.pending_save_buf[..len]);
+    state.save_dirty = false;
+    Some(len)
+}
+
+/// Applies loaded `save_v1.bin` bytes into the live `GameplayState` and refreshes visuals.
+pub fn apply_loaded_save(app: &mut GameApp, bytes: &[u8]) -> bool {
+    let Some(dir_entity) = app.find_named("director").and_then(|id| app.entity(id)) else {
+        return false;
+    };
+    let applied = if let Ok(mut state) = app
+        .world_mut()
+        .world_mut()
+        .get::<&mut GameplayState>(dir_entity)
+    {
+        state.apply_save_bytes(bytes)
+    } else {
+        false
+    };
+    if applied {
+        sync_gameplay_render(app);
+    }
+    applied
 }

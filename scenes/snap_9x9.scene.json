@@ -40,6 +40,21 @@
     },
     {
       "id": 4,
+      "name": "modern_font_preload",
+      "components": {
+        "Transform": { "x": -1000.0, "y": -1000.0 },
+        "TextMsdf": {
+          "font": "../assets/fonts/sans.msdf.json",
+          "text": "0",
+          "size": 24.0,
+          "color": [0.0, 0.0, 0.0, 0.0],
+          "z_layer": 0.0,
+          "align": "left"
+        }
+      }
+    },
+    {
+      "id": 5,
       "name": "demo_notes",
       "components": {
         "Transform": { "x": 0.0, "y": 0.0 }

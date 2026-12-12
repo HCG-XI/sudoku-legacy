@@ -4,11 +4,11 @@
 
 | Field | Value |
 | ----- | ----- |
-| **Current Phase & Task** | Phase 3 — Screen Flow, Themes, Auto-Save & Android Lifecycle |
-| **Status** | `READY` (Phase 2 complete; awaiting human approval for Phase 3) |
+| **Current Phase & Task** | Phase 4 — Audio & Haptics |
+| **Status** | `READY` (Phase 3 complete; awaiting human approval for Phase 4) |
 | **Last Active Agent** | Antigravity |
-| **Last Verified Command** | `cargo fmt --all` (`0`), `cargo test --workspace` (`11 passed, 0 failed`, incl. 0 heap allocs in `zero_allocation` & `zero_allocation_runtime`), `cargo clippy --workspace --all-targets -- -D warnings` (`0`), `/home/hcg-xii/.cargo/bin/mp validate` (all 3 scenes `ok`), `/home/hcg-xii/.cargo/bin/mp snap` (`/tmp/sudoku_6x6.png` & `/tmp/sudoku_9x9.png` `ok`), `/home/hcg-xii/.cargo/bin/mp preview .` (launched cleanly) |
-| **Exact Next Action** | Start Phase 3: implement all screens/transitions (`Main Menu` with 4 buttons & conditional `Continue`, `Difficulty Select` with locked `Endless`, `How to Play`, `Victory Overlay`, `Settings`) in `core/src/state/screen.rs` & `core/src/ui/screens.rs`, 3 visual themes (`Retro Nokia`, `Dark Minimal`, `Classic Paper`) + `Pure Classic Mode` toggle in `core/src/ui/theme.rs`, `save_v1.bin` auto-save/load & progress tracking in `core/src/state/{save.rs,stats.rs}`, and Android `LostFocus` lifecycle hook in `src/lib.rs` / `core/src/lib.rs`. |
+| **Last Verified Command** | `cargo fmt --all` (`0`), `cargo test --workspace` (`14 passed, 0 failed`, incl. 9x9->6x6->9x9 numpad regression, save_v1 round-trip, & 0 heap allocs), `cargo clippy --workspace --all-targets -- -D warnings` (`0`), `/home/hcg-xii/.cargo/bin/mp validate` (all 6 scenes `ok`), `/home/hcg-xii/.cargo/bin/mp sim --ticks 600 --json .` (`ok`, `state_hash: 9082fcfa15e94d9e`), `/home/hcg-xii/.cargo/bin/mp snap` (`/tmp/sudoku_theme_{nokia,dark,paper}.png` & `/tmp/sudoku_menu.png` `ok`) |
+| **Exact Next Action** | Start Phase 4: add procedural/lightweight audio assets (`assets/audio/`) for retro beeps, modern soft clicks, and win jingle, implement theme-aware SFX playback, Mute toggle, and Android haptic primitives (input tap + double-pulse Check error) in `core/src/audio/mod.rs`, and wire `AudioFocus` pause/resume cleanly with `AndroidSudokuHost` + `SudokuLegacy::audio_bank`. |
 
 ## 2. Multi-Agent Rules & Handoff Protocol
 
@@ -112,10 +112,10 @@ sudoku_legacy/
 
 ### Phase 3: Screen Flow, Themes, Auto-Save & Android Lifecycle
 
-- [ ] Implement all screens and state transitions in `core/src/state/screen.rs` and `core/src/ui/screens.rs` (Main Menu with 4 buttons & conditional `Continue`, Difficulty Select with locked `Endless`, `How to Play`, `Victory Overlay`, `Settings`).
-- [ ] Implement 3 visual themes (`Retro Nokia` default, `Dark Minimal`, `Classic Paper`) and `Pure Classic Mode` toggle in `core/src/ui/theme.rs`.
-- [ ] Implement `save_v1.bin` auto-save/load (triggered on every move, Pause, and `LostFocus`) and progress tracking in `core/src/state/save.rs` and `core/src/state/stats.rs`.
-- [ ] Hook MindPalace Android lifecycle (`LostFocus` -> pause timer, hide grid, flush save) in `src/lib.rs` / `core/src/lib.rs`.
+- [x] Implement all screens and state transitions in `core/src/state/screen.rs` and `core/src/ui/screens.rs` (Main Menu with 4 buttons & conditional `Continue`, Difficulty Select with locked `Endless`, `How to Play`, `Victory Overlay`, `Settings`).
+- [x] Implement 3 visual themes (`Retro Nokia` default, `Dark Minimal`, `Classic Paper`) and `Pure Classic Mode` toggle in `core/src/ui/theme.rs`.
+- [x] Implement `save_v1.bin` auto-save/load (triggered on every move, Pause, and `LostFocus`) and progress tracking in `core/src/state/save.rs` and `core/src/state/stats.rs`.
+- [x] Hook MindPalace Android lifecycle (`LostFocus` -> pause timer, hide grid, flush save) in `src/lib.rs` / `core/src/lib.rs`.
 - **Verification Gate:**
   - Commands: `cargo test`, `mp sim --ticks 600 --json .`, and `mp snap` (all 3 themes).
   - Pass Criteria: Auto-save survives restart, `Continue` enables/disables accurately, all 3 themes render cleanly, deterministic `mp sim` exits `0`.
@@ -157,3 +157,4 @@ sudoku_legacy/
 | 2 | Antigravity | Pre-Phase 1 Housekeeping | `ENGINE_FEEDBACK.md`, `.agents/skills/mindpalace/SKILL.md`, `PLAN.md` | `git status` clean after commit | Created `ENGINE_FEEDBACK.md` with 3 Phase 0 entries; fixed `SKILL.md` YAML frontmatter locally; aligned `PLAN.md` file tree & phase paths to `core/`, `host/`, `src/lib.rs` and added Engine Feedback rule. |
 | 3 | Antigravity | Phase 1 — Core Sudoku Logic & 300-Puzzle Dataset | `Cargo.toml`, `PLAN.md`, `assets/puzzles/pack_v1.bin`, `core/src/lib.rs`, `core/src/game/{mod.rs,board.rs,rules.rs,dataset.rs,tests.rs}`, `core/examples/gen_pack.rs`, `core/tests/zero_allocation.rs` | `cargo test --workspace` (`8 passed, 0 failed`, 300/300 unique solutions + 0 heap allocs), `cargo clippy --workspace --all-targets -- -D warnings` (`0`), `mp validate . --json` (`ok`) | Moved `mp_player_host` under Android target deps in `Cargo.toml` to fix host unused-dependency clippy failure; generated `pack_v1.bin` (`39,608` B) deterministically via `DeterministicRng` (`112.14ms`). |
 | 4 | Antigravity | Phase 2 — 2D Grid Rendering, Touch Input & Gameplay Controls | `ENGINE_FEEDBACK.md`, `PLAN.md`, `core/Cargo.toml`, `core/src/lib.rs`, `core/src/ui/{mod.rs,grid_view.rs,screens.rs,tests.rs}`, `core/tests/zero_allocation_runtime.rs`, `assets/fonts/silkscreen.msdf.{json,rgba}`, `assets/fonts/OFL.txt`, `scenes/{main,snap_6x6,snap_9x9}.scene.json` | `cargo test --workspace` (`11 passed, 0 failed`, 0 runtime heap allocs), `cargo clippy --workspace --all-targets -- -D warnings` (`0`), `mp validate` (`ok`), `mp snap` (`/tmp/sudoku_6x6.png` & `/tmp/sudoku_9x9.png` visually verified), `mp preview .` (launched cleanly) | Baked `Silkscreen-Regular.ttf` MSDF font via `mp bake font`; added `mp_schema` to `core/Cargo.toml` and logged prelude gap in `ENGINE_FEEDBACK.md`. |
+| 5 | Antigravity | Phase 3 — Bug Fix + Screen Flow, Themes, Auto-Save & Android Lifecycle | `Cargo.toml`, `ENGINE_FEEDBACK.md`, `PLAN.md`, `src/lib.rs`, `assets/fonts/sans.msdf.{json,rgba}`, `core/src/lib.rs`, `core/src/game/board.rs`, `core/src/state/{mod.rs,screen.rs,stats.rs,save.rs}`, `core/src/ui/{mod.rs,theme.rs,grid_view.rs,screens.rs,tests.rs}`, `core/tests/zero_allocation_runtime.rs`, `scenes/*.scene.json` | `cargo test --workspace` (`14 passed, 0 failed`, 0 runtime heap allocs), `cargo clippy --workspace --all-targets -- -D warnings` (`0`), `mp validate` (6 scenes `ok`), `mp sim --ticks 600 --json .` (`ok`), `mp snap` (`/tmp/sudoku_theme_{nokia,dark,paper}.png` & `/tmp/sudoku_menu.png` visually verified) | Fixed `9x9->6x6->9x9` numpad `7..9` label bug; baked `LiberationSans-Bold` (`sans.msdf`) for Dark/Paper themes; replaced `PlayerHost` in `src/lib.rs` with `AndroidSudokuHost` (logged template gap in `ENGINE_FEEDBACK.md`). |

@@ -1,4 +1,4 @@
-//! Zero-allocation guard for 600+ MindPalace fixed ticks, touch input, and MSDF/SDF quad emission.
+//! Zero-allocation guard for 600+ MindPalace fixed ticks across menus, themes, gameplay, and auto-save.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::path::Path;
@@ -10,11 +10,12 @@ use mp_render_2d::QuadInstance;
 use mp_runtime::GameApp;
 use mp_runtime::prelude::*;
 use mp_schema::validate_scene;
-use sudoku_legacy_core::SudokuLegacy;
 use sudoku_legacy_core::game::Difficulty;
 use sudoku_legacy_core::ui::{
-    CHECK_RECT, ERASE_RECT, NOTES_RECT, UNDO_RECT, cell_rect, numpad_rect,
+    CHECK_RECT, ERASE_RECT, NOTES_RECT, SETTINGS_BACK_RECT, UNDO_RECT, cell_rect, diff_btn_rect,
+    main_menu_btn_rect, numpad_rect, settings_btn_rect, theme_chip_rect,
 };
+use sudoku_legacy_core::{SAVE_MAX_BYTES, SudokuLegacy, on_focus_lost, take_pending_save};
 
 static ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
 
@@ -61,7 +62,7 @@ fn tap(app: &mut GameApp, x: f32, y: f32, tick: u64) {
 }
 
 #[test]
-fn runtime_gameplay_ticks_touches_and_quads_do_not_allocate() {
+fn runtime_menu_themes_gameplay_and_autosave_do_not_allocate() {
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     let scene_path = manifest_dir
         .parent()
@@ -78,6 +79,7 @@ fn runtime_gameplay_ticks_touches_and_quads_do_not_allocate() {
         GameApp::from_scene_with_source_and_plugin(scene, 42, source, scene_path, &plugin).unwrap();
 
     let mut quads: Vec<QuadInstance> = Vec::with_capacity(4096);
+    let mut save_buf = [0u8; SAVE_MAX_BYTES];
     // Warm initialization, entity spawning, and quad buffer before counting.
     app.run_ticks(2);
     app.quads_into(&mut quads);
@@ -89,14 +91,41 @@ fn runtime_gameplay_ticks_touches_and_quads_do_not_allocate() {
     let before = ALLOCATIONS.load(Ordering::Relaxed);
     for t in 0..600u64 {
         match t {
-            10 => tap(&mut app, cell.cx, cell.cy, t),
-            20 => tap(&mut app, NOTES_RECT.cx, NOTES_RECT.cy, t),
-            30 => tap(&mut app, n1.cx, n1.cy, t),
-            40 => tap(&mut app, NOTES_RECT.cx, NOTES_RECT.cy, t),
-            50 => tap(&mut app, n5.cx, n5.cy, t),
-            60 => tap(&mut app, CHECK_RECT.cx, CHECK_RECT.cy, t),
-            160 => tap(&mut app, UNDO_RECT.cx, UNDO_RECT.cy, t),
-            170 => tap(&mut app, ERASE_RECT.cx, ERASE_RECT.cy, t),
+            5 => tap(
+                &mut app,
+                main_menu_btn_rect(3).cx,
+                main_menu_btn_rect(3).cy,
+                t,
+            ), // Settings
+            10 => tap(&mut app, theme_chip_rect(1).cx, theme_chip_rect(1).cy, t), // Dark Minimal
+            15 => tap(&mut app, theme_chip_rect(2).cx, theme_chip_rect(2).cy, t), // Classic Paper
+            20 => tap(
+                &mut app,
+                settings_btn_rect(2).cx,
+                settings_btn_rect(2).cy,
+                t,
+            ), // Pure Classic
+            25 => tap(&mut app, theme_chip_rect(0).cx, theme_chip_rect(0).cy, t), // Retro Nokia
+            30 => tap(&mut app, SETTINGS_BACK_RECT.cx, SETTINGS_BACK_RECT.cy, t), // Main Menu
+            35 => tap(
+                &mut app,
+                main_menu_btn_rect(1).cx,
+                main_menu_btn_rect(1).cy,
+                t,
+            ), // Play New
+            40 => tap(&mut app, diff_btn_rect(1).cx, diff_btn_rect(1).cy, t),     // Normal 9x9
+            50 => tap(&mut app, cell.cx, cell.cy, t),
+            60 => tap(&mut app, NOTES_RECT.cx, NOTES_RECT.cy, t),
+            70 => tap(&mut app, n1.cx, n1.cy, t),
+            80 => tap(&mut app, NOTES_RECT.cx, NOTES_RECT.cy, t),
+            90 => tap(&mut app, n5.cx, n5.cy, t),
+            100 => tap(&mut app, CHECK_RECT.cx, CHECK_RECT.cy, t),
+            200 => tap(&mut app, UNDO_RECT.cx, UNDO_RECT.cy, t),
+            210 => tap(&mut app, ERASE_RECT.cx, ERASE_RECT.cy, t),
+            220 => {
+                on_focus_lost(&mut app);
+                let _ = take_pending_save(&mut app, &mut save_buf);
+            }
             _ => {}
         }
         app.step();
@@ -106,7 +135,7 @@ fn runtime_gameplay_ticks_touches_and_quads_do_not_allocate() {
     assert_eq!(
         after,
         before,
-        "Runtime gameplay tick or quad emission allocated {} time(s)",
+        "Runtime menu/theme/gameplay/autosave loop allocated {} time(s)",
         after - before
     );
     assert!(!quads.is_empty());

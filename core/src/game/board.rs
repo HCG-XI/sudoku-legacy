@@ -7,10 +7,11 @@ pub const MAX_CELLS: usize = 81;
 pub const MAX_DIM: usize = 9;
 
 /// Supported game difficulty and grid modes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 #[repr(u8)]
 pub enum Difficulty {
     Easy = 0,
+    #[default]
     Normal = 1,
     Hard = 2,
     Endless = 3,

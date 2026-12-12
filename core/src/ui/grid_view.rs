@@ -1,18 +1,17 @@
-//! 2D Sudoku grid rendering, layout geometry, and zero-allocation ECS entity pool.
+//! 2D Sudoku grid, menu screens, theme application, and zero-allocation ECS entity pools.
 
 use std::fmt::Write as _;
 
 use mp_runtime::prelude::*;
 use mp_schema::{ShapeKind, ShapeSdf, TextAlign, TextMsdf, Transform};
 
-use crate::game::{Board, Difficulty, MAX_CELLS};
+use crate::game::{Board, Difficulty, MAX_CELLS, PUZZLES_PER_DIFFICULTY};
+use crate::state::{SaveData, Screen, VictoryInfo};
+use crate::ui::theme::{PIXEL_FONT_REF, ThemeId, ThemePalette};
 
 /// Canvas reference size in logical pixels (`1080x2400` portrait).
 pub const CANVAS_WIDTH: f32 = 1080.0;
 pub const CANVAS_HEIGHT: f32 = 2400.0;
-
-/// Scene-relative baked MSDF font reference (must match `scenes/*.scene.json`).
-pub const FONT_REF: &str = "../assets/fonts/silkscreen.msdf.json";
 
 /// Grid geometry constants (`972 = 9 * 108 = 6 * 162` for zero sub-pixel seams).
 pub const GRID_SIDE: f32 = 972.0;
@@ -44,6 +43,7 @@ impl Rect {
     }
 }
 
+// --- Gameplay HUD Rects ---
 pub const PAUSE_RECT: Rect = Rect::new(970.0, 192.0, 112.0, 84.0);
 pub const TOAST_RECT: Rect = Rect::new(540.0, 1312.0, 972.0, 68.0);
 
@@ -59,6 +59,56 @@ pub const NUMPAD_ROW1_Y: f32 = 1764.0;
 pub const NUMPAD_ROW2_Y: f32 = 1936.0;
 pub const NUMPAD_KEY_H: f32 = 144.0;
 
+// --- Menu & Overlay Rects ---
+pub const MENU_BTN_WIDTH: f32 = 820.0;
+pub const MENU_BTN_HEIGHT: f32 = 148.0;
+pub const MENU_BACK_RECT: Rect = Rect::new(540.0, 1520.0, 520.0, 120.0);
+pub const HOWTO_CARD_RECT: Rect = Rect::new(540.0, 940.0, 900.0, 820.0);
+pub const SETTINGS_BACK_RECT: Rect = Rect::new(540.0, 1600.0, 520.0, 112.0);
+pub const MENU_TOAST_RECT: Rect = Rect::new(540.0, 1744.0, 840.0, 74.0);
+pub const VICTORY_CARD_RECT: Rect = Rect::new(540.0, 840.0, 880.0, 600.0);
+pub const VICTORY_NEXT_RECT: Rect = Rect::new(540.0, 1276.0, 720.0, 134.0);
+pub const VICTORY_MENU_RECT: Rect = Rect::new(540.0, 1448.0, 720.0, 134.0);
+
+/// Returns the Main Menu button rectangle for `index` in `0..4`.
+pub const fn main_menu_btn_rect(index: usize) -> Rect {
+    Rect::new(
+        540.0,
+        740.0 + index as f32 * 196.0,
+        MENU_BTN_WIDTH,
+        MENU_BTN_HEIGHT,
+    )
+}
+
+/// Returns the Difficulty Select button rectangle for `index` in `0..4`.
+pub const fn diff_btn_rect(index: usize) -> Rect {
+    Rect::new(540.0, 680.0 + index as f32 * 196.0, 840.0, 150.0)
+}
+
+/// Returns the Settings action button rectangle for `index` in `0..6`.
+/// Slots 0..2 sit above the theme chip row; slots 2..6 sit below it.
+pub const fn settings_btn_rect(index: usize) -> Rect {
+    let cy = match index {
+        0 => 580.0,
+        1 => 714.0,
+        2 => 1020.0,
+        3 => 1154.0,
+        4 => 1288.0,
+        _ => 1422.0,
+    };
+    Rect::new(540.0, cy, 840.0, 108.0)
+}
+
+/// Returns the Settings theme selector chip rectangle for `index` in `0..3`.
+pub const fn theme_chip_rect(index: usize) -> Rect {
+    let cx = match index {
+        0 => 252.0,
+        1 => 540.0,
+        _ => 828.0,
+    };
+    Rect::new(cx, 867.0, 264.0, 114.0)
+}
+
 /// Returns the bounding [`Rect`] of numpad key `digit` (`1..=max_digit`) for `difficulty`.
 pub fn numpad_rect(difficulty: Difficulty, digit: u8) -> Option<Rect> {
     if digit == 0 || digit > difficulty.max_digit() {
@@ -67,7 +117,6 @@ pub fn numpad_rect(difficulty: Difficulty, digit: u8) -> Option<Rect> {
     let idx = (digit - 1) as usize;
     match difficulty {
         Difficulty::Easy => {
-            // 2 rows of 3 wide keys (digits 1..=3, 4..=6).
             let key_w = 300.0;
             let gap = 36.0;
             let step = key_w + gap;
@@ -80,7 +129,6 @@ pub fn numpad_rect(difficulty: Difficulty, digit: u8) -> Option<Rect> {
             Some(Rect::new(cx, row_y, key_w, NUMPAD_KEY_H))
         }
         Difficulty::Normal | Difficulty::Hard | Difficulty::Endless => {
-            // Row 1: 1..=5, Row 2: 6..=9.
             let key_w = 178.0;
             let gap = 20.0;
             let step = key_w + gap;
@@ -105,52 +153,7 @@ pub fn cell_rect(difficulty: Difficulty, row: usize, col: usize) -> Rect {
     Rect::new(cx, cy, cell_side, cell_side)
 }
 
-/// Retro Nokia palette for Phase 2 (Phase 3 extends into theme presets).
-struct NokiaPalette;
-
-impl NokiaPalette {
-    const FRAME_FILL: [f32; 4] = [0.06, 0.14, 0.08, 1.0];
-    const FRAME_BORDER: [f32; 4] = [0.88, 0.98, 0.85, 1.0];
-    const DIVIDER: [f32; 4] = [0.88, 0.98, 0.85, 1.0];
-
-    const GIVEN_FILL: [f32; 4] = [0.075, 0.18, 0.105, 1.0];
-    const USER_FILL: [f32; 4] = [0.145, 0.295, 0.185, 1.0];
-    const PEER_FILL: [f32; 4] = [0.195, 0.365, 0.24, 1.0];
-    const CELL_BORDER: [f32; 4] = [0.35, 0.55, 0.39, 1.0];
-
-    const SELECTED_FILL: [f32; 4] = [0.82, 0.96, 0.74, 1.0];
-    const SELECTED_BORDER: [f32; 4] = [0.04, 0.10, 0.05, 1.0];
-
-    const ERROR_FILL: [f32; 4] = [0.68, 0.16, 0.14, 1.0];
-    const ERROR_BORDER: [f32; 4] = [1.0, 0.56, 0.38, 1.0];
-
-    const GIVEN_TEXT: [f32; 4] = [0.95, 1.0, 0.92, 1.0];
-    const USER_TEXT: [f32; 4] = [0.76, 0.99, 0.48, 1.0];
-    const SELECTED_TEXT: [f32; 4] = [0.04, 0.10, 0.05, 1.0];
-    const ERROR_TEXT: [f32; 4] = [1.0, 0.96, 0.92, 1.0];
-    const NOTE_TEXT: [f32; 4] = [0.74, 0.91, 0.72, 1.0];
-    const SELECTED_NOTE_TEXT: [f32; 4] = [0.08, 0.18, 0.10, 1.0];
-
-    const BTN_FILL: [f32; 4] = [0.15, 0.31, 0.19, 1.0];
-    const BTN_BORDER: [f32; 4] = [0.78, 0.94, 0.76, 1.0];
-    const BTN_TEXT: [f32; 4] = [0.92, 0.99, 0.89, 1.0];
-
-    const BTN_ACTIVE_FILL: [f32; 4] = [0.82, 0.96, 0.74, 1.0];
-    const BTN_ACTIVE_BORDER: [f32; 4] = [0.06, 0.15, 0.08, 1.0];
-    const BTN_ACTIVE_TEXT: [f32; 4] = [0.05, 0.12, 0.06, 1.0];
-
-    const TIMER_FILL: [f32; 4] = [0.08, 0.19, 0.11, 1.0];
-    const TIMER_BORDER: [f32; 4] = [0.42, 0.64, 0.46, 1.0];
-
-    const TOAST_INFO_FILL: [f32; 4] = [0.18, 0.42, 0.25, 1.0];
-    const TOAST_INFO_BORDER: [f32; 4] = [0.80, 0.97, 0.75, 1.0];
-    const TOAST_ERR_FILL: [f32; 4] = [0.58, 0.15, 0.13, 1.0];
-    const TOAST_ERR_BORDER: [f32; 4] = [1.0, 0.56, 0.38, 1.0];
-
-    const PAUSE_FILL: [f32; 4] = [0.08, 0.18, 0.10, 0.96];
-}
-
-/// Toast notification state rendered below the Sudoku grid.
+/// Toast notification state rendered below the Sudoku grid or on Settings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToastKind {
     None,
@@ -159,12 +162,21 @@ pub enum ToastKind {
     Won,
     Paused,
     ModeSwitched(Difficulty),
+    ComingSoon(&'static str),
+}
+
+/// Preallocated ECS entity pools for both Gameplay and Menu screens.
+///
+/// `ShapeSdf` entities always emit `z_layer = 0.0` in MindPalace, so draw order among
+/// shapes follows ascending `StableId`: background -> frame -> cells -> dividers -> overlays/menus.
+#[derive(Clone, Copy, Debug)]
+pub struct AllViewEntities {
+    pub bg_panel: StableId,
+    pub grid: GridViewEntities,
+    pub menu: MenuViewEntities,
 }
 
 /// Preallocated ECS entity IDs for the Sudoku gameplay HUD and 81-cell grid.
-///
-/// `ShapeSdf` entities always emit `z_layer = 0.0` in MindPalace, so draw order among
-/// shapes follows ascending `StableId`: frame -> cells -> sub-box dividers -> overlays/buttons.
 #[derive(Clone, Copy, Debug)]
 pub struct GridViewEntities {
     pub header_title: StableId,
@@ -202,17 +214,45 @@ pub struct GridViewEntities {
     pub cell_notes: [StableId; MAX_CELLS],
 }
 
-/// Baseline compensation so single-line Silkscreen MSDF text centers vertically at `cy`.
-#[inline]
-const fn baseline_y_single(cy: f32, size_px: f32) -> f32 {
-    cy + 0.3125 * size_px
+/// Preallocated ECS entity IDs for Menu, Difficulty Select, HowToPlay, Settings, and Victory.
+#[derive(Clone, Copy, Debug)]
+pub struct MenuViewEntities {
+    pub title_text: StableId,
+    pub subtitle_text: StableId,
+    pub card_bg: StableId,
+    pub card_body_text: StableId,
+    pub buttons: [StableId; 7],
+    pub btn_labels: [StableId; 7],
+    pub btn_badges: [StableId; 7],
+    pub theme_chips: [StableId; 3],
+    pub theme_chip_texts: [StableId; 3],
+    pub toast_bg: StableId,
+    pub toast_text: StableId,
 }
 
-/// Baseline compensation for `line_count`-line Silkscreen MSDF text centered at `cy`.
-#[inline]
-fn baseline_y_multiline(cy: f32, size_px: f32, line_count: usize) -> f32 {
-    let lines = line_count.max(1) as f32;
-    cy + (0.3125 - (lines - 1.0) * 0.5 * 1.28) * size_px
+/// Full view parameters passed to [`AllViewEntities::sync`].
+#[derive(Clone, Copy, Debug)]
+pub struct AppViewState<'a> {
+    pub screen: Screen,
+    pub save: &'a SaveData,
+    pub board: &'a Board,
+    pub selected_cell: Option<usize>,
+    pub notes_mode: bool,
+    pub paused: bool,
+    pub elapsed_secs: u64,
+    pub toast_kind: ToastKind,
+    pub victory_info: Option<VictoryInfo>,
+}
+
+struct TextSpec<'a> {
+    x: f32,
+    y: f32,
+    size: f32,
+    color: [f32; 4],
+    align: TextAlign,
+    max_width: Option<f32>,
+    initial: &'a str,
+    reserve: usize,
 }
 
 fn spawn_rect(
@@ -250,18 +290,10 @@ fn spawn_rect(
     id
 }
 
-struct TextSpec<'a> {
-    x: f32,
-    y: f32,
-    size: f32,
-    color: [f32; 4],
-    align: TextAlign,
-    initial: &'a str,
-    reserve: usize,
-}
-
 fn spawn_text(app: &mut GameApp, spec: TextSpec<'_>) -> StableId {
     let (id, entity) = app.spawn();
+    let mut font = String::with_capacity(64);
+    font.push_str(PIXEL_FONT_REF);
     let mut text = String::with_capacity(spec.reserve.max(spec.initial.len()));
     text.push_str(spec.initial);
     let _ = app.world_mut().world_mut().insert(
@@ -275,12 +307,12 @@ fn spawn_text(app: &mut GameApp, spec: TextSpec<'_>) -> StableId {
                 scale_y: 1.0,
             },
             TextMsdf {
-                font: FONT_REF.to_owned(),
+                font,
                 text,
                 size: spec.size,
                 color: spec.color,
                 z_layer: 10.0,
-                max_width: None,
+                max_width: spec.max_width,
                 align: spec.align,
             },
         ),
@@ -288,29 +320,65 @@ fn spawn_text(app: &mut GameApp, spec: TextSpec<'_>) -> StableId {
     id
 }
 
-/// View parameters passed to [`GridViewEntities::sync`].
-#[derive(Clone, Copy, Debug)]
-pub struct GridViewState<'a> {
-    pub board: &'a Board,
-    pub selected_cell: Option<usize>,
-    pub notes_mode: bool,
-    pub paused: bool,
-    pub elapsed_secs: u64,
-    pub toast_kind: ToastKind,
+impl AllViewEntities {
+    /// Spawns every UI and Grid entity once during initialization with pre-reserved capacities.
+    pub fn spawn_all(app: &mut GameApp) -> Self {
+        let palette = ThemePalette::for_theme(ThemeId::RetroNokia);
+        let bg_panel = spawn_rect(
+            app,
+            Rect::new(
+                CANVAS_WIDTH * 0.5,
+                CANVAS_HEIGHT * 0.5,
+                CANVAS_WIDTH,
+                CANVAS_HEIGHT,
+            ),
+            0.0,
+            palette.background,
+            palette.background,
+            0.0,
+        );
+        let grid = GridViewEntities::spawn_all(app, palette);
+        let menu = MenuViewEntities::spawn_all(app, palette);
+        Self {
+            bg_panel,
+            grid,
+            menu,
+        }
+    }
+
+    /// Synchronizes background, active screen (`Gameplay` or menu), theme, and text buffers.
+    pub fn sync(&self, app: &mut GameApp, state: AppViewState<'_>) {
+        let palette = ThemePalette::for_theme(state.save.settings.theme);
+
+        if let Some(entity) = app.entity(self.bg_panel)
+            && let Ok(mut s) = app.world_mut().world_mut().get::<&mut ShapeSdf>(entity)
+        {
+            s.fill = palette.background;
+            s.border = palette.background;
+        }
+
+        if state.screen == Screen::Gameplay {
+            self.menu.hide_all(app);
+            self.grid.sync(app, &state, palette);
+        } else {
+            self.grid.hide_all(app);
+            self.menu.sync(app, &state, palette);
+        }
+    }
 }
 
 impl GridViewEntities {
-    /// Spawns all fixed-capacity HUD and grid entities once during initialization.
-    pub fn spawn_all(app: &mut GameApp) -> Self {
+    fn spawn_all(app: &mut GameApp, palette: &ThemePalette) -> Self {
         let header_title = app.find_named("header_title").unwrap_or_else(|| {
             spawn_text(
                 app,
                 TextSpec {
                     x: 54.0,
-                    y: baseline_y_single(192.0, 34.0),
+                    y: palette.baseline_y_single(192.0, 34.0),
                     size: 34.0,
-                    color: NokiaPalette::BTN_TEXT,
+                    color: palette.btn_text,
                     align: TextAlign::Left,
+                    max_width: None,
                     initial: "SUDOKU # 1/100",
                     reserve: 48,
                 },
@@ -319,13 +387,11 @@ impl GridViewEntities {
         if let Some(entity) = app.entity(header_title) {
             if let Ok(mut t) = app.world_mut().world_mut().get::<&mut Transform>(entity) {
                 t.x = 54.0;
-                t.y = baseline_y_single(192.0, 34.0);
+                t.y = palette.baseline_y_single(192.0, 34.0);
             }
             if let Ok(mut text) = app.world_mut().world_mut().get::<&mut TextMsdf>(entity) {
-                let extra = 48usize.saturating_sub(text.text.capacity());
-                if extra > 0 {
-                    text.text.reserve(extra);
-                }
+                reserve_string(&mut text.text, 48);
+                reserve_string(&mut text.font, 64);
             }
         }
 
@@ -333,16 +399,16 @@ impl GridViewEntities {
             app,
             TextSpec {
                 x: 888.0,
-                y: baseline_y_single(192.0, 26.0),
+                y: palette.baseline_y_single(192.0, 26.0),
                 size: 26.0,
-                color: NokiaPalette::USER_TEXT,
+                color: palette.user_text,
                 align: TextAlign::Right,
+                max_width: None,
                 initial: "NORMAL 9X9",
                 reserve: 24,
             },
         );
 
-        // 1. Outer frame (lowest shape StableId).
         let grid_frame = spawn_rect(
             app,
             Rect::new(
@@ -352,25 +418,23 @@ impl GridViewEntities {
                 GRID_SIDE + OUTER_BORDER_WIDTH * 2.0,
             ),
             12.0,
-            NokiaPalette::FRAME_FILL,
-            NokiaPalette::FRAME_BORDER,
+            palette.frame_fill,
+            palette.frame_border,
             OUTER_BORDER_WIDTH,
         );
 
-        // 2. 81 cell tiles.
         let mut cells = [StableId(0); MAX_CELLS];
         for slot in &mut cells {
             *slot = spawn_rect(
                 app,
                 Rect::new(GRID_CENTER_X, GRID_CENTER_Y, 108.0, 108.0),
                 4.0,
-                NokiaPalette::USER_FILL,
-                NokiaPalette::CELL_BORDER,
+                palette.user_fill,
+                palette.cell_border,
                 1.5,
             );
         }
 
-        // 3. 4 sub-box dividers (drawn cleanly on top of all cell tiles).
         let mut dividers = [StableId(0); 4];
         for slot in &mut dividers {
             *slot = spawn_rect(
@@ -382,51 +446,51 @@ impl GridViewEntities {
                     GRID_SIDE,
                 ),
                 0.0,
-                NokiaPalette::DIVIDER,
-                NokiaPalette::DIVIDER,
+                palette.divider,
+                palette.divider,
                 0.0,
             );
         }
 
-        // 4. Pause grid cover (hidden unless paused).
         let pause_overlay = spawn_rect(
             app,
             Rect::new(GRID_CENTER_X, GRID_CENTER_Y, GRID_SIDE, GRID_SIDE),
             10.0,
-            NokiaPalette::PAUSE_FILL,
-            NokiaPalette::FRAME_BORDER,
+            palette.pause_fill,
+            palette.frame_border,
             6.0,
         );
         let pause_overlay_text = spawn_text(
             app,
             TextSpec {
                 x: GRID_CENTER_X,
-                y: baseline_y_multiline(GRID_CENTER_Y, 34.0, 2),
+                y: palette.baseline_y_multiline(GRID_CENTER_Y, 34.0, 2),
                 size: 34.0,
-                color: NokiaPalette::BTN_TEXT,
+                color: palette.btn_text,
                 align: TextAlign::Center,
+                max_width: None,
                 initial: "PAUSED\nTAP || TO RESUME",
                 reserve: 36,
             },
         );
 
-        // 5. Buttons and toast background.
         let pause_btn = spawn_rect(
             app,
             PAUSE_RECT,
             12.0,
-            NokiaPalette::BTN_FILL,
-            NokiaPalette::BTN_BORDER,
+            palette.btn_fill,
+            palette.btn_border,
             4.0,
         );
         let pause_text = spawn_text(
             app,
             TextSpec {
                 x: PAUSE_RECT.cx,
-                y: baseline_y_single(PAUSE_RECT.cy, 30.0),
+                y: palette.baseline_y_single(PAUSE_RECT.cy, 30.0),
                 size: 30.0,
-                color: NokiaPalette::BTN_TEXT,
+                color: palette.btn_text,
                 align: TextAlign::Center,
+                max_width: None,
                 initial: "||",
                 reserve: 8,
             },
@@ -436,18 +500,19 @@ impl GridViewEntities {
             app,
             TOAST_RECT,
             12.0,
-            NokiaPalette::TOAST_INFO_FILL,
-            NokiaPalette::TOAST_INFO_BORDER,
+            palette.toast_info_fill,
+            palette.toast_info_border,
             3.0,
         );
         let toast_text = spawn_text(
             app,
             TextSpec {
                 x: TOAST_RECT.cx,
-                y: baseline_y_single(TOAST_RECT.cy, 26.0),
+                y: palette.baseline_y_single(TOAST_RECT.cy, 26.0),
                 size: 26.0,
-                color: NokiaPalette::BTN_TEXT,
+                color: palette.btn_text,
                 align: TextAlign::Center,
+                max_width: None,
                 initial: "",
                 reserve: 64,
             },
@@ -457,18 +522,19 @@ impl GridViewEntities {
             app,
             CHECK_RECT,
             14.0,
-            NokiaPalette::BTN_FILL,
-            NokiaPalette::BTN_BORDER,
+            palette.btn_fill,
+            palette.btn_border,
             4.0,
         );
         let check_text = spawn_text(
             app,
             TextSpec {
                 x: CHECK_RECT.cx,
-                y: baseline_y_single(CHECK_RECT.cy, 30.0),
+                y: palette.baseline_y_single(CHECK_RECT.cy, 30.0),
                 size: 30.0,
-                color: NokiaPalette::BTN_TEXT,
+                color: palette.btn_text,
                 align: TextAlign::Center,
+                max_width: None,
                 initial: "CHECK",
                 reserve: 16,
             },
@@ -478,18 +544,19 @@ impl GridViewEntities {
             app,
             TIMER_RECT,
             14.0,
-            NokiaPalette::TIMER_FILL,
-            NokiaPalette::TIMER_BORDER,
+            palette.timer_fill,
+            palette.timer_border,
             3.0,
         );
         let timer_text = spawn_text(
             app,
             TextSpec {
                 x: TIMER_RECT.cx,
-                y: baseline_y_single(TIMER_RECT.cy, 32.0),
+                y: palette.baseline_y_single(TIMER_RECT.cy, 32.0),
                 size: 32.0,
-                color: NokiaPalette::GIVEN_TEXT,
+                color: palette.given_text,
                 align: TextAlign::Center,
+                max_width: None,
                 initial: "00:00",
                 reserve: 16,
             },
@@ -499,18 +566,19 @@ impl GridViewEntities {
             app,
             BACK_RECT,
             14.0,
-            NokiaPalette::BTN_FILL,
-            NokiaPalette::BTN_BORDER,
+            palette.btn_fill,
+            palette.btn_border,
             4.0,
         );
         let back_text = spawn_text(
             app,
             TextSpec {
                 x: BACK_RECT.cx,
-                y: baseline_y_single(BACK_RECT.cy, 30.0),
+                y: palette.baseline_y_single(BACK_RECT.cy, 30.0),
                 size: 30.0,
-                color: NokiaPalette::BTN_TEXT,
+                color: palette.btn_text,
                 align: TextAlign::Center,
+                max_width: None,
                 initial: "BACK",
                 reserve: 16,
             },
@@ -520,18 +588,19 @@ impl GridViewEntities {
             app,
             UNDO_RECT,
             14.0,
-            NokiaPalette::BTN_FILL,
-            NokiaPalette::BTN_BORDER,
+            palette.btn_fill,
+            palette.btn_border,
             4.0,
         );
         let undo_text = spawn_text(
             app,
             TextSpec {
                 x: UNDO_RECT.cx,
-                y: baseline_y_single(UNDO_RECT.cy, 28.0),
+                y: palette.baseline_y_single(UNDO_RECT.cy, 28.0),
                 size: 28.0,
-                color: NokiaPalette::BTN_TEXT,
+                color: palette.btn_text,
                 align: TextAlign::Center,
+                max_width: None,
                 initial: "UNDO",
                 reserve: 16,
             },
@@ -541,18 +610,19 @@ impl GridViewEntities {
             app,
             ERASE_RECT,
             14.0,
-            NokiaPalette::BTN_FILL,
-            NokiaPalette::BTN_BORDER,
+            palette.btn_fill,
+            palette.btn_border,
             4.0,
         );
         let erase_text = spawn_text(
             app,
             TextSpec {
                 x: ERASE_RECT.cx,
-                y: baseline_y_single(ERASE_RECT.cy, 28.0),
+                y: palette.baseline_y_single(ERASE_RECT.cy, 28.0),
                 size: 28.0,
-                color: NokiaPalette::BTN_TEXT,
+                color: palette.btn_text,
                 align: TextAlign::Center,
+                max_width: None,
                 initial: "ERASE",
                 reserve: 16,
             },
@@ -562,53 +632,46 @@ impl GridViewEntities {
             app,
             NOTES_RECT,
             14.0,
-            NokiaPalette::BTN_FILL,
-            NokiaPalette::BTN_BORDER,
+            palette.btn_fill,
+            palette.btn_border,
             4.0,
         );
         let notes_text = spawn_text(
             app,
             TextSpec {
                 x: NOTES_RECT.cx,
-                y: baseline_y_single(NOTES_RECT.cy, 28.0),
+                y: palette.baseline_y_single(NOTES_RECT.cy, 28.0),
                 size: 28.0,
-                color: NokiaPalette::BTN_TEXT,
+                color: palette.btn_text,
                 align: TextAlign::Center,
+                max_width: None,
                 initial: "NOTES",
                 reserve: 16,
             },
         );
 
-        // 6. Dynamic numpad (9 reusable key shapes + digit labels).
         let mut numpad_btns = [StableId(0); 9];
         let mut numpad_texts = [StableId(0); 9];
         for i in 0..9 {
             let rect = numpad_rect(Difficulty::Normal, (i + 1) as u8).unwrap();
-            numpad_btns[i] = spawn_rect(
-                app,
-                rect,
-                16.0,
-                NokiaPalette::BTN_FILL,
-                NokiaPalette::BTN_BORDER,
-                4.0,
-            );
+            numpad_btns[i] = spawn_rect(app, rect, 16.0, palette.btn_fill, palette.btn_border, 4.0);
             let mut label = String::with_capacity(4);
             let _ = write!(label, "{}", i + 1);
             numpad_texts[i] = spawn_text(
                 app,
                 TextSpec {
                     x: rect.cx,
-                    y: baseline_y_single(rect.cy, 46.0),
+                    y: palette.baseline_y_single(rect.cy, 46.0),
                     size: 46.0,
-                    color: NokiaPalette::BTN_TEXT,
+                    color: palette.btn_text,
                     align: TextAlign::Center,
+                    max_width: None,
                     initial: &label,
                     reserve: 4,
                 },
             );
         }
 
-        // 7. 81 cell main digits and 81 mini-grid note texts.
         let mut cell_digits = [StableId(0); MAX_CELLS];
         let mut cell_notes = [StableId(0); MAX_CELLS];
         for i in 0..MAX_CELLS {
@@ -618,8 +681,9 @@ impl GridViewEntities {
                     x: GRID_CENTER_X,
                     y: GRID_CENTER_Y,
                     size: 52.0,
-                    color: NokiaPalette::GIVEN_TEXT,
+                    color: palette.given_text,
                     align: TextAlign::Center,
+                    max_width: None,
                     initial: "",
                     reserve: 4,
                 },
@@ -630,8 +694,9 @@ impl GridViewEntities {
                     x: GRID_CENTER_X,
                     y: GRID_CENTER_Y,
                     size: 22.0,
-                    color: NokiaPalette::NOTE_TEXT,
+                    color: palette.note_text,
                     align: TextAlign::Center,
+                    max_width: None,
                     initial: "",
                     reserve: 24,
                 },
@@ -669,65 +734,158 @@ impl GridViewEntities {
         }
     }
 
-    /// Synchronizes all ECS transforms, shapes, and pre-reserved strings with zero allocations.
-    pub fn sync(&self, app: &mut GameApp, state: GridViewState<'_>) {
+    fn hide_all(&self, app: &mut GameApp) {
+        set_text_alpha(app, self.header_title, 0.0);
+        set_text_alpha(app, self.difficulty_label, 0.0);
+        set_shape_visible(app, self.grid_frame, false);
+        for &id in &self.cells {
+            set_shape_visible(app, id, false);
+        }
+        for &id in &self.dividers {
+            set_shape_visible(app, id, false);
+        }
+        set_shape_visible(app, self.pause_overlay, false);
+        set_text_alpha(app, self.pause_overlay_text, 0.0);
+        set_shape_visible(app, self.pause_btn, false);
+        set_text_alpha(app, self.pause_text, 0.0);
+        set_shape_visible(app, self.toast_bg, false);
+        set_text_alpha(app, self.toast_text, 0.0);
+        set_shape_visible(app, self.check_btn, false);
+        set_text_alpha(app, self.check_text, 0.0);
+        set_shape_visible(app, self.timer_box, false);
+        set_text_alpha(app, self.timer_text, 0.0);
+        set_shape_visible(app, self.back_btn, false);
+        set_text_alpha(app, self.back_text, 0.0);
+        set_shape_visible(app, self.undo_btn, false);
+        set_text_alpha(app, self.undo_text, 0.0);
+        set_shape_visible(app, self.erase_btn, false);
+        set_text_alpha(app, self.erase_text, 0.0);
+        set_shape_visible(app, self.notes_btn, false);
+        set_text_alpha(app, self.notes_text, 0.0);
+        for i in 0..9 {
+            set_shape_visible(app, self.numpad_btns[i], false);
+            set_text_alpha(app, self.numpad_texts[i], 0.0);
+        }
+        for i in 0..MAX_CELLS {
+            set_text_alpha(app, self.cell_digits[i], 0.0);
+            set_text_alpha(app, self.cell_notes[i], 0.0);
+        }
+    }
+
+    fn sync(&self, app: &mut GameApp, state: &AppViewState<'_>, palette: &ThemePalette) {
         let board = state.board;
         let selected_cell = state.selected_cell;
         let notes_mode = state.notes_mode;
         let paused = state.paused;
         let elapsed_secs = state.elapsed_secs;
         let toast_kind = state.toast_kind;
+        let pure_classic = state.save.settings.pure_classic;
 
         let difficulty = board.difficulty;
         let size = board.grid_size();
         let cell_count = board.cell_count();
         let cell_side = GRID_SIDE / size as f32;
 
+        // Grid outer frame.
+        set_shape_style(
+            app,
+            self.grid_frame,
+            true,
+            palette.frame_fill,
+            palette.frame_border,
+        );
+
         // Header title & difficulty label.
-        if let Some(entity) = app.entity(self.header_title)
-            && let Ok(mut text) = app.world_mut().world_mut().get::<&mut TextMsdf>(entity)
-        {
-            text.text.clear();
-            let _ = write!(text.text, "SUDOKU #{}/100", board.puzzle_index + 1);
+        if let Some(entity) = app.entity(self.header_title) {
+            if let Ok(mut t) = app.world_mut().world_mut().get::<&mut Transform>(entity) {
+                t.x = 54.0;
+                t.y = palette.baseline_y_single(192.0, 34.0);
+            }
+            if let Ok(mut text) = app.world_mut().world_mut().get::<&mut TextMsdf>(entity) {
+                apply_font(&mut text.font, palette.font_ref);
+                text.color = palette.title_text;
+                text.text.clear();
+                let _ = write!(text.text, "SUDOKU #{}/100", board.puzzle_index + 1);
+            }
         }
-        if let Some(entity) = app.entity(self.difficulty_label)
-            && let Ok(mut text) = app.world_mut().world_mut().get::<&mut TextMsdf>(entity)
-        {
-            text.text.clear();
-            let label = match difficulty {
-                Difficulty::Easy => "EASY 6X6",
-                Difficulty::Normal => "NORMAL 9X9",
-                Difficulty::Hard => "HARD 9X9",
-                Difficulty::Endless => "ENDLESS 9X9",
-            };
-            text.text.push_str(label);
+        if let Some(entity) = app.entity(self.difficulty_label) {
+            if let Ok(mut t) = app.world_mut().world_mut().get::<&mut Transform>(entity) {
+                t.x = 888.0;
+                t.y = palette.baseline_y_single(192.0, 26.0);
+            }
+            if let Ok(mut text) = app.world_mut().world_mut().get::<&mut TextMsdf>(entity) {
+                apply_font(&mut text.font, palette.font_ref);
+                text.color = palette.subtitle_text;
+                text.text.clear();
+                let label = match difficulty {
+                    Difficulty::Easy => "EASY 6X6",
+                    Difficulty::Normal => "NORMAL 9X9",
+                    Difficulty::Hard => "HARD 9X9",
+                    Difficulty::Endless => "ENDLESS 9X9",
+                };
+                text.text.push_str(label);
+            }
         }
 
         // Pause button & grid privacy cover.
-        if let Some(entity) = app.entity(self.pause_text)
-            && let Ok(mut text) = app.world_mut().world_mut().get::<&mut TextMsdf>(entity)
-        {
-            text.text.clear();
-            text.text.push_str(if paused { ">" } else { "||" });
+        set_shape_style(
+            app,
+            self.pause_btn,
+            true,
+            palette.btn_fill,
+            palette.btn_border,
+        );
+        if let Some(entity) = app.entity(self.pause_text) {
+            if let Ok(mut t) = app.world_mut().world_mut().get::<&mut Transform>(entity) {
+                t.y = palette.baseline_y_single(PAUSE_RECT.cy, 30.0);
+            }
+            if let Ok(mut text) = app.world_mut().world_mut().get::<&mut TextMsdf>(entity) {
+                apply_font(&mut text.font, palette.font_ref);
+                text.color = palette.btn_text;
+                text.text.clear();
+                text.text.push_str(if paused { ">" } else { "||" });
+            }
         }
-        set_shape_visible(app, self.pause_overlay, paused);
-        set_text_visible(app, self.pause_overlay_text, paused);
+        set_shape_style(
+            app,
+            self.pause_overlay,
+            paused,
+            palette.pause_fill,
+            palette.frame_border,
+        );
+        if let Some(entity) = app.entity(self.pause_overlay_text) {
+            if let Ok(mut t) = app.world_mut().world_mut().get::<&mut Transform>(entity) {
+                t.y = palette.baseline_y_multiline(GRID_CENTER_Y, 34.0, 2);
+            }
+            if let Ok(mut text) = app.world_mut().world_mut().get::<&mut TextMsdf>(entity) {
+                apply_font(&mut text.font, palette.font_ref);
+                text.color = palette.title_text;
+                text.color[3] = if paused { 1.0 } else { 0.0 };
+            }
+        }
 
-        // Selected cell coordinates / digit for subtle peer & same-digit highlights.
-        let sel_rc = selected_cell.and_then(|idx| board.row_col(idx));
+        // Peer & same-digit highlights (disabled when Pure Classic Mode is ON).
+        let sel_rc = if pure_classic {
+            None
+        } else {
+            selected_cell.and_then(|idx| board.row_col(idx))
+        };
         let sel_box = sel_rc.map(|(r, c)| board.box_index(r, c));
-        let sel_val = selected_cell.map_or(0, |idx| board.cell_value(idx));
+        let sel_val = if pure_classic {
+            0
+        } else {
+            selected_cell.map_or(0, |idx| board.cell_value(idx))
+        };
 
         let digit_size = if size == 6 { 76.0 } else { 52.0 };
         let note_size = if size == 6 { 32.0 } else { 22.0 };
         let note_lines = if size == 6 { 2 } else { 3 };
 
-        // Update 81 grid cells, digits, and notes.
         for idx in 0..MAX_CELLS {
             if idx >= cell_count || paused {
                 set_shape_visible(app, self.cells[idx], false);
-                set_text_visible(app, self.cell_digits[idx], false);
-                set_text_visible(app, self.cell_notes[idx], false);
+                set_text_alpha(app, self.cell_digits[idx], 0.0);
+                set_text_alpha(app, self.cell_notes[idx], 0.0);
                 continue;
             }
 
@@ -750,19 +908,15 @@ impl GridViewEntities {
             };
 
             let (fill, border, border_width) = if is_error {
-                (NokiaPalette::ERROR_FILL, NokiaPalette::ERROR_BORDER, 6.0)
+                (palette.error_fill, palette.error_border, 6.0)
             } else if is_selected {
-                (
-                    NokiaPalette::SELECTED_FILL,
-                    NokiaPalette::SELECTED_BORDER,
-                    6.0,
-                )
+                (palette.selected_fill, palette.selected_border, 6.0)
             } else if is_given {
-                (NokiaPalette::GIVEN_FILL, NokiaPalette::CELL_BORDER, 1.5)
+                (palette.given_fill, palette.cell_border, 1.5)
             } else if is_peer {
-                (NokiaPalette::PEER_FILL, NokiaPalette::CELL_BORDER, 1.5)
+                (palette.peer_fill, palette.cell_border, 1.5)
             } else {
-                (NokiaPalette::USER_FILL, NokiaPalette::CELL_BORDER, 1.5)
+                (palette.user_fill, palette.cell_border, 1.5)
             };
 
             if let Some(entity) = app.entity(self.cells[idx]) {
@@ -781,100 +935,157 @@ impl GridViewEntities {
                 }
             }
 
-            // Main digit vs mini-grid notes.
             if val != 0 {
                 if let Some(entity) = app.entity(self.cell_digits[idx]) {
                     if let Ok(mut t) = app.world_mut().world_mut().get::<&mut Transform>(entity) {
                         t.x = rect.cx;
-                        t.y = baseline_y_single(rect.cy, digit_size);
+                        t.y = palette.baseline_y_single(rect.cy, digit_size);
                     }
                     if let Ok(mut text) = app.world_mut().world_mut().get::<&mut TextMsdf>(entity) {
+                        apply_font(&mut text.font, palette.font_ref);
                         text.size = digit_size;
                         text.color = if is_error {
-                            NokiaPalette::ERROR_TEXT
+                            palette.error_text
                         } else if is_selected {
-                            NokiaPalette::SELECTED_TEXT
+                            palette.selected_text
                         } else if is_given {
-                            NokiaPalette::GIVEN_TEXT
+                            palette.given_text
                         } else {
-                            NokiaPalette::USER_TEXT
+                            palette.user_text
                         };
                         text.text.clear();
                         let _ = write!(text.text, "{val}");
                     }
                 }
-                set_text_visible(app, self.cell_notes[idx], false);
+                set_text_alpha(app, self.cell_notes[idx], 0.0);
             } else {
-                set_text_visible(app, self.cell_digits[idx], false);
+                set_text_alpha(app, self.cell_digits[idx], 0.0);
                 let mask = board.note_mask(idx);
                 if mask != 0 {
                     if let Some(entity) = app.entity(self.cell_notes[idx]) {
                         if let Ok(mut t) = app.world_mut().world_mut().get::<&mut Transform>(entity)
                         {
                             t.x = rect.cx;
-                            t.y = baseline_y_multiline(rect.cy, note_size, note_lines);
+                            t.y = palette.baseline_y_multiline(rect.cy, note_size, note_lines);
                         }
                         if let Ok(mut text) =
                             app.world_mut().world_mut().get::<&mut TextMsdf>(entity)
                         {
+                            apply_font(&mut text.font, palette.font_ref);
                             text.size = note_size;
                             text.color = if is_selected {
-                                NokiaPalette::SELECTED_NOTE_TEXT
+                                palette.selected_note_text
                             } else {
-                                NokiaPalette::NOTE_TEXT
+                                palette.note_text
                             };
                             format_notes_into(difficulty, mask, &mut text.text);
                         }
                     }
                 } else {
-                    set_text_visible(app, self.cell_notes[idx], false);
+                    set_text_alpha(app, self.cell_notes[idx], 0.0);
                 }
             }
         }
 
-        // Update sub-box dividers.
-        sync_dividers(app, &self.dividers, difficulty, paused);
+        sync_dividers(app, &self.dividers, difficulty, paused, palette.divider);
+        sync_toast(app, self.toast_bg, self.toast_text, toast_kind, palette);
 
-        // Toast strip.
-        sync_toast(app, self.toast_bg, self.toast_text, toast_kind);
+        // Action Bar & Mini Toolbar.
+        sync_button_text(
+            app,
+            self.check_btn,
+            self.check_text,
+            CHECK_RECT,
+            30.0,
+            palette.btn_fill,
+            palette.btn_border,
+            palette.btn_text,
+            "CHECK",
+            palette,
+        );
+        sync_button_text(
+            app,
+            self.back_btn,
+            self.back_text,
+            BACK_RECT,
+            30.0,
+            palette.btn_fill,
+            palette.btn_border,
+            palette.btn_text,
+            "BACK",
+            palette,
+        );
+        sync_button_text(
+            app,
+            self.undo_btn,
+            self.undo_text,
+            UNDO_RECT,
+            28.0,
+            palette.btn_fill,
+            palette.btn_border,
+            palette.btn_text,
+            "UNDO",
+            palette,
+        );
+        sync_button_text(
+            app,
+            self.erase_btn,
+            self.erase_text,
+            ERASE_RECT,
+            28.0,
+            palette.btn_fill,
+            palette.btn_border,
+            palette.btn_text,
+            "ERASE",
+            palette,
+        );
 
-        // Timer display (`MM:SS`).
-        if let Some(entity) = app.entity(self.timer_text)
-            && let Ok(mut text) = app.world_mut().world_mut().get::<&mut TextMsdf>(entity)
-        {
-            text.text.clear();
-            let mins = (elapsed_secs / 60).min(99);
-            let secs = elapsed_secs % 60;
-            let _ = write!(text.text, "{mins:02}:{secs:02}");
+        // Timer box (`MM:SS`).
+        set_shape_style(
+            app,
+            self.timer_box,
+            true,
+            palette.timer_fill,
+            palette.timer_border,
+        );
+        if let Some(entity) = app.entity(self.timer_text) {
+            if let Ok(mut t) = app.world_mut().world_mut().get::<&mut Transform>(entity) {
+                t.y = palette.baseline_y_single(TIMER_RECT.cy, 32.0);
+            }
+            if let Ok(mut text) = app.world_mut().world_mut().get::<&mut TextMsdf>(entity) {
+                apply_font(&mut text.font, palette.font_ref);
+                text.color = palette.given_text;
+                text.text.clear();
+                let mins = (elapsed_secs / 60).min(99);
+                let secs = elapsed_secs % 60;
+                let _ = write!(text.text, "{mins:02}:{secs:02}");
+            }
         }
 
-        // Notes toggle visual state (high-contrast inverted highlight when active).
+        // Notes toggle button.
         let (n_fill, n_border, n_text) = if notes_mode {
             (
-                NokiaPalette::BTN_ACTIVE_FILL,
-                NokiaPalette::BTN_ACTIVE_BORDER,
-                NokiaPalette::BTN_ACTIVE_TEXT,
+                palette.btn_active_fill,
+                palette.btn_active_border,
+                palette.btn_active_text,
             )
         } else {
-            (
-                NokiaPalette::BTN_FILL,
-                NokiaPalette::BTN_BORDER,
-                NokiaPalette::BTN_TEXT,
-            )
+            (palette.btn_fill, palette.btn_border, palette.btn_text)
         };
-        if let Some(entity) = app.entity(self.notes_btn)
-            && let Ok(mut s) = app.world_mut().world_mut().get::<&mut ShapeSdf>(entity)
-        {
-            s.fill = n_fill;
-            s.border = n_border;
-        }
-        if let Some(entity) = app.entity(self.notes_text)
-            && let Ok(mut t) = app.world_mut().world_mut().get::<&mut TextMsdf>(entity)
-        {
-            t.color = n_text;
-        }
+        sync_button_text(
+            app,
+            self.notes_btn,
+            self.notes_text,
+            NOTES_RECT,
+            28.0,
+            n_fill,
+            n_border,
+            n_text,
+            "NOTES",
+            palette,
+        );
 
-        // Dynamic numpad (`1..=6` on 6x6, `1..=9` on 9x9).
+        // Dynamic numpad (`1..=6` on 6x6, `1..=9` on 9x9) — ALWAYS refreshes text & alpha!
         for i in 0..9 {
             let digit = (i + 1) as u8;
             if let Some(rect) = numpad_rect(difficulty, digit) {
@@ -887,21 +1098,805 @@ impl GridViewEntities {
                     }
                     if let Ok(mut s) = app.world_mut().world_mut().get::<&mut ShapeSdf>(entity) {
                         s.size = [rect.w, rect.h];
+                        s.fill = palette.btn_fill;
+                        s.border = palette.btn_border;
                     }
                 }
                 if let Some(entity) = app.entity(self.numpad_texts[i]) {
                     if let Ok(mut t) = app.world_mut().world_mut().get::<&mut Transform>(entity) {
                         t.x = rect.cx;
-                        t.y = baseline_y_single(rect.cy, 46.0);
+                        t.y = palette.baseline_y_single(rect.cy, 46.0);
                     }
                     if let Ok(mut text) = app.world_mut().world_mut().get::<&mut TextMsdf>(entity) {
-                        text.color = NokiaPalette::BTN_TEXT;
+                        apply_font(&mut text.font, palette.font_ref);
+                        text.color = palette.btn_text;
+                        text.text.clear();
+                        let _ = write!(text.text, "{digit}");
                     }
                 }
             } else {
                 set_shape_visible(app, self.numpad_btns[i], false);
-                set_text_visible(app, self.numpad_texts[i], false);
+                set_text_alpha(app, self.numpad_texts[i], 0.0);
             }
+        }
+    }
+}
+
+impl MenuViewEntities {
+    fn spawn_all(app: &mut GameApp, palette: &ThemePalette) -> Self {
+        let title_text = spawn_text(
+            app,
+            TextSpec {
+                x: 540.0,
+                y: palette.baseline_y_single(310.0, 56.0),
+                size: 56.0,
+                color: palette.title_text,
+                align: TextAlign::Center,
+                max_width: None,
+                initial: "SUDOKU LEGACY",
+                reserve: 48,
+            },
+        );
+        let subtitle_text = spawn_text(
+            app,
+            TextSpec {
+                x: 540.0,
+                y: palette.baseline_y_single(402.0, 26.0),
+                size: 26.0,
+                color: palette.subtitle_text,
+                align: TextAlign::Center,
+                max_width: None,
+                initial: "",
+                reserve: 64,
+            },
+        );
+        let card_bg = spawn_rect(
+            app,
+            HOWTO_CARD_RECT,
+            18.0,
+            palette.card_fill,
+            palette.card_border,
+            4.0,
+        );
+        let card_body_text = spawn_text(
+            app,
+            TextSpec {
+                x: 540.0,
+                y: 620.0,
+                size: 26.0,
+                color: palette.btn_text,
+                align: TextAlign::Left,
+                max_width: Some(820.0),
+                initial: "",
+                reserve: 512,
+            },
+        );
+
+        let mut buttons = [StableId(0); 7];
+        let mut btn_labels = [StableId(0); 7];
+        let mut btn_badges = [StableId(0); 7];
+        for i in 0..7 {
+            let rect = main_menu_btn_rect(i.min(3));
+            buttons[i] = spawn_rect(app, rect, 16.0, palette.btn_fill, palette.btn_border, 4.0);
+            btn_labels[i] = spawn_text(
+                app,
+                TextSpec {
+                    x: rect.cx,
+                    y: palette.baseline_y_single(rect.cy, 34.0),
+                    size: 34.0,
+                    color: palette.btn_text,
+                    align: TextAlign::Center,
+                    max_width: None,
+                    initial: "",
+                    reserve: 48,
+                },
+            );
+            btn_badges[i] = spawn_text(
+                app,
+                TextSpec {
+                    x: rect.cx + rect.w * 0.5 - 36.0,
+                    y: palette.baseline_y_single(rect.cy, 24.0),
+                    size: 24.0,
+                    color: palette.subtitle_text,
+                    align: TextAlign::Right,
+                    max_width: None,
+                    initial: "",
+                    reserve: 32,
+                },
+            );
+        }
+
+        let mut theme_chips = [StableId(0); 3];
+        let mut theme_chip_texts = [StableId(0); 3];
+        for i in 0..3 {
+            let rect = theme_chip_rect(i);
+            theme_chips[i] = spawn_rect(app, rect, 14.0, palette.btn_fill, palette.btn_border, 4.0);
+            theme_chip_texts[i] = spawn_text(
+                app,
+                TextSpec {
+                    x: rect.cx,
+                    y: palette.baseline_y_single(rect.cy, 28.0),
+                    size: 28.0,
+                    color: palette.btn_text,
+                    align: TextAlign::Center,
+                    max_width: None,
+                    initial: ThemeId::from_u8(i as u8).short_label(),
+                    reserve: 16,
+                },
+            );
+        }
+
+        let toast_bg = spawn_rect(
+            app,
+            MENU_TOAST_RECT,
+            12.0,
+            palette.toast_info_fill,
+            palette.toast_info_border,
+            3.0,
+        );
+        let toast_text = spawn_text(
+            app,
+            TextSpec {
+                x: MENU_TOAST_RECT.cx,
+                y: palette.baseline_y_single(MENU_TOAST_RECT.cy, 24.0),
+                size: 24.0,
+                color: palette.btn_text,
+                align: TextAlign::Center,
+                max_width: None,
+                initial: "",
+                reserve: 64,
+            },
+        );
+
+        Self {
+            title_text,
+            subtitle_text,
+            card_bg,
+            card_body_text,
+            buttons,
+            btn_labels,
+            btn_badges,
+            theme_chips,
+            theme_chip_texts,
+            toast_bg,
+            toast_text,
+        }
+    }
+
+    fn hide_all(&self, app: &mut GameApp) {
+        set_text_alpha(app, self.title_text, 0.0);
+        set_text_alpha(app, self.subtitle_text, 0.0);
+        set_shape_visible(app, self.card_bg, false);
+        set_text_alpha(app, self.card_body_text, 0.0);
+        for i in 0..7 {
+            set_shape_visible(app, self.buttons[i], false);
+            set_text_alpha(app, self.btn_labels[i], 0.0);
+            set_text_alpha(app, self.btn_badges[i], 0.0);
+        }
+        for i in 0..3 {
+            set_shape_visible(app, self.theme_chips[i], false);
+            set_text_alpha(app, self.theme_chip_texts[i], 0.0);
+        }
+        set_shape_visible(app, self.toast_bg, false);
+        set_text_alpha(app, self.toast_text, 0.0);
+    }
+
+    fn sync(&self, app: &mut GameApp, state: &AppViewState<'_>, palette: &ThemePalette) {
+        self.hide_all(app);
+        let save = state.save;
+
+        match state.screen {
+            Screen::MainMenu => {
+                set_menu_header(
+                    app,
+                    self.title_text,
+                    self.subtitle_text,
+                    "SUDOKU LEGACY",
+                    palette,
+                );
+                if let Some(entity) = app.entity(self.subtitle_text)
+                    && let Ok(mut t) = app.world_mut().world_mut().get::<&mut TextMsdf>(entity)
+                {
+                    let _ = write!(
+                        t.text,
+                        "CLEARED: {}/300  |  {}",
+                        save.progress.total_fixed_cleared(),
+                        save.settings.theme.name()
+                    );
+                }
+
+                let has_save = save.has_any_in_progress();
+                set_menu_btn(
+                    app,
+                    self,
+                    0,
+                    main_menu_btn_rect(0),
+                    has_save,
+                    false,
+                    "CONTINUE",
+                    None,
+                    palette,
+                );
+                set_menu_btn(
+                    app,
+                    self,
+                    1,
+                    main_menu_btn_rect(1),
+                    true,
+                    false,
+                    "PLAY A NEW GAME",
+                    None,
+                    palette,
+                );
+                set_menu_btn(
+                    app,
+                    self,
+                    2,
+                    main_menu_btn_rect(2),
+                    true,
+                    false,
+                    "HOW TO PLAY",
+                    None,
+                    palette,
+                );
+                set_menu_btn(
+                    app,
+                    self,
+                    3,
+                    main_menu_btn_rect(3),
+                    true,
+                    false,
+                    "SETTINGS",
+                    None,
+                    palette,
+                );
+            }
+            Screen::DifficultySelect { continue_only } => {
+                let heading = if continue_only {
+                    "CONTINUE GAME"
+                } else {
+                    "SELECT DIFFICULTY"
+                };
+                set_menu_header(app, self.title_text, self.subtitle_text, heading, palette);
+                if let Some(entity) = app.entity(self.subtitle_text)
+                    && let Ok(mut t) = app.world_mut().world_mut().get::<&mut TextMsdf>(entity)
+                {
+                    if continue_only {
+                        t.text.push_str("CHOOSE AN IN-PROGRESS PUZZLE");
+                    } else {
+                        let _ = write!(
+                            t.text,
+                            "TOTAL CLEARED: {}/300",
+                            save.progress.total_fixed_cleared()
+                        );
+                    }
+                }
+
+                let tiers = [
+                    (Difficulty::Easy, "EASY 6X6"),
+                    (Difficulty::Normal, "NORMAL 9X9"),
+                    (Difficulty::Hard, "HARD 9X9"),
+                    (Difficulty::Endless, "ENDLESS 9X9"),
+                ];
+                let endless_unlocked = save.progress.is_endless_unlocked();
+
+                for (idx, (diff, label)) in tiers.iter().enumerate() {
+                    let in_prog = save.slot_in_progress(*diff);
+                    let enabled = if continue_only {
+                        in_prog
+                    } else if *diff == Difficulty::Endless {
+                        endless_unlocked
+                    } else {
+                        true
+                    };
+                    let rect = diff_btn_rect(idx);
+                    set_menu_btn_with_badge(
+                        app,
+                        self,
+                        idx,
+                        rect,
+                        enabled,
+                        label,
+                        *diff,
+                        save,
+                        continue_only,
+                        palette,
+                    );
+                }
+
+                set_menu_btn(
+                    app,
+                    self,
+                    4,
+                    MENU_BACK_RECT,
+                    true,
+                    false,
+                    "BACK",
+                    None,
+                    palette,
+                );
+            }
+            Screen::HowToPlay => {
+                set_menu_header(
+                    app,
+                    self.title_text,
+                    self.subtitle_text,
+                    "HOW TO PLAY",
+                    palette,
+                );
+                if let Some(entity) = app.entity(self.subtitle_text)
+                    && let Ok(mut t) = app.world_mut().world_mut().get::<&mut TextMsdf>(entity)
+                {
+                    t.text.push_str("ZERO CLUTTER, MANUAL CHECK SUDOKU");
+                }
+
+                set_shape_rect_styled(
+                    app,
+                    self.card_bg,
+                    HOWTO_CARD_RECT,
+                    18.0,
+                    palette.card_fill,
+                    palette.card_border,
+                    4.0,
+                );
+                if let Some(entity) = app.entity(self.card_body_text) {
+                    if let Ok(mut t) = app.world_mut().world_mut().get::<&mut Transform>(entity) {
+                        t.x = HOWTO_CARD_RECT.cx - HOWTO_CARD_RECT.w * 0.5 + 48.0;
+                        t.y = HOWTO_CARD_RECT.cy - HOWTO_CARD_RECT.h * 0.5 + 96.0;
+                    }
+                    if let Ok(mut text) = app.world_mut().world_mut().get::<&mut TextMsdf>(entity) {
+                        apply_font(&mut text.font, palette.font_ref);
+                        text.size = 25.0;
+                        text.align = TextAlign::Left;
+                        text.max_width = Some(HOWTO_CARD_RECT.w - 96.0);
+                        text.color = palette.btn_text;
+                        text.text.clear();
+                        text.text.push_str(
+                            "1. FILL EVERY ROW, COLUMN AND BOX WITH UNIQUE DIGITS.\n\n\
+                             2. TAP A CELL, THEN TAP A DIGIT ON THE NUMPAD.\n\n\
+                             3. NO AUTO-ERRORS OR MISTAKE LIMITS - PLAY AT YOUR PACE.\n\n\
+                             4. CHECK: FLASHES WRONG USER DIGITS WITHOUT SPOILING.\n\n\
+                             5. NOTES / UNDO / ERASE: PENCIL MARKS AND FULL UNDO.\n\n\
+                             6. PROGRESS AUTO-SAVES EVERY MOVE. CLEAR 300 PUZZLES TO UNLOCK ENDLESS.",
+                        );
+                    }
+                }
+
+                set_menu_btn(
+                    app,
+                    self,
+                    0,
+                    MENU_BACK_RECT,
+                    true,
+                    false,
+                    "BACK",
+                    None,
+                    palette,
+                );
+            }
+            Screen::Settings => {
+                set_menu_header(
+                    app,
+                    self.title_text,
+                    self.subtitle_text,
+                    "SETTINGS",
+                    palette,
+                );
+                if let Some(entity) = app.entity(self.subtitle_text)
+                    && let Ok(mut t) = app.world_mut().world_mut().get::<&mut TextMsdf>(entity)
+                {
+                    let _ = write!(t.text, "THEME: {}", save.settings.theme.name());
+                }
+
+                set_menu_btn(
+                    app,
+                    self,
+                    0,
+                    settings_btn_rect(0),
+                    true,
+                    save.settings.audio_enabled,
+                    if save.settings.audio_enabled {
+                        "AUDIO: ON"
+                    } else {
+                        "AUDIO: OFF"
+                    },
+                    None,
+                    palette,
+                );
+                set_menu_btn(
+                    app,
+                    self,
+                    1,
+                    settings_btn_rect(1),
+                    true,
+                    save.settings.haptics_enabled,
+                    if save.settings.haptics_enabled {
+                        "HAPTICS: ON"
+                    } else {
+                        "HAPTICS: OFF"
+                    },
+                    None,
+                    palette,
+                );
+
+                for i in 0..3 {
+                    let chip_theme = ThemeId::from_u8(i as u8);
+                    let active = save.settings.theme == chip_theme;
+                    let rect = theme_chip_rect(i);
+                    let (fill, border, txt_color) = if active {
+                        (
+                            palette.btn_active_fill,
+                            palette.btn_active_border,
+                            palette.btn_active_text,
+                        )
+                    } else {
+                        (palette.btn_fill, palette.btn_border, palette.btn_text)
+                    };
+                    set_shape_rect_styled(app, self.theme_chips[i], rect, 14.0, fill, border, 4.0);
+                    if let Some(entity) = app.entity(self.theme_chip_texts[i]) {
+                        if let Ok(mut t) = app.world_mut().world_mut().get::<&mut Transform>(entity)
+                        {
+                            t.x = rect.cx;
+                            t.y = palette.baseline_y_single(rect.cy, 28.0);
+                        }
+                        if let Ok(mut text) =
+                            app.world_mut().world_mut().get::<&mut TextMsdf>(entity)
+                        {
+                            apply_font(&mut text.font, palette.font_ref);
+                            text.color = txt_color;
+                            text.text.clear();
+                            text.text.push_str(chip_theme.short_label());
+                        }
+                    }
+                }
+
+                set_menu_btn(
+                    app,
+                    self,
+                    2,
+                    settings_btn_rect(2),
+                    true,
+                    save.settings.pure_classic,
+                    if save.settings.pure_classic {
+                        "PURE CLASSIC: ON"
+                    } else {
+                        "PURE CLASSIC: OFF"
+                    },
+                    None,
+                    palette,
+                );
+                set_menu_btn(
+                    app,
+                    self,
+                    3,
+                    settings_btn_rect(3),
+                    true,
+                    false,
+                    "LEADERBOARD",
+                    None,
+                    palette,
+                );
+                set_menu_btn(
+                    app,
+                    self,
+                    4,
+                    settings_btn_rect(4),
+                    true,
+                    false,
+                    "ACHIEVEMENTS",
+                    None,
+                    palette,
+                );
+                set_menu_btn(
+                    app,
+                    self,
+                    5,
+                    settings_btn_rect(5),
+                    true,
+                    false,
+                    "WATCH AN AD",
+                    None,
+                    palette,
+                );
+                set_menu_btn(
+                    app,
+                    self,
+                    6,
+                    SETTINGS_BACK_RECT,
+                    true,
+                    false,
+                    "BACK",
+                    None,
+                    palette,
+                );
+
+                sync_menu_toast(
+                    app,
+                    self.toast_bg,
+                    self.toast_text,
+                    state.toast_kind,
+                    palette,
+                );
+            }
+            Screen::Victory => {
+                set_menu_header(
+                    app,
+                    self.title_text,
+                    self.subtitle_text,
+                    "PUZZLE CLEARED!",
+                    palette,
+                );
+                let info = state.victory_info.unwrap_or_default();
+                let diff_name = match info.difficulty {
+                    Difficulty::Easy => "EASY 6X6",
+                    Difficulty::Normal => "NORMAL 9X9",
+                    Difficulty::Hard => "HARD 9X9",
+                    Difficulty::Endless => "ENDLESS 9X9",
+                };
+                if let Some(entity) = app.entity(self.subtitle_text)
+                    && let Ok(mut t) = app.world_mut().world_mut().get::<&mut TextMsdf>(entity)
+                {
+                    let _ = write!(t.text, "{} #{}", diff_name, info.puzzle_index + 1);
+                }
+
+                set_shape_rect_styled(
+                    app,
+                    self.card_bg,
+                    VICTORY_CARD_RECT,
+                    18.0,
+                    palette.card_fill,
+                    palette.card_border,
+                    4.0,
+                );
+                if let Some(entity) = app.entity(self.card_body_text) {
+                    if let Ok(mut t) = app.world_mut().world_mut().get::<&mut Transform>(entity) {
+                        t.x = VICTORY_CARD_RECT.cx;
+                        t.y = VICTORY_CARD_RECT.cy - 170.0;
+                    }
+                    if let Ok(mut text) = app.world_mut().world_mut().get::<&mut TextMsdf>(entity) {
+                        apply_font(&mut text.font, palette.font_ref);
+                        text.size = 32.0;
+                        text.align = TextAlign::Center;
+                        text.max_width = Some(VICTORY_CARD_RECT.w - 80.0);
+                        text.color = palette.btn_text;
+                        text.text.clear();
+                        let mins = (info.elapsed_secs / 60).min(99);
+                        let secs = info.elapsed_secs % 60;
+                        let _ = writeln!(text.text, "CLEAR TIME: {mins:02}:{secs:02}");
+                        let _ = writeln!(text.text, "CHECKS USED: {}", info.check_count);
+                        let _ = writeln!(text.text, "CLEAN STREAK: {}", info.streak);
+                        if let Some(milestone) = info.milestone_unlocked {
+                            let _ = writeln!(text.text, "MILESTONE: {milestone}/100 CLEARED!");
+                        }
+                        if info.difficulty_completed {
+                            let _ = writeln!(text.text, "TIER COMPLETE: 100/100!");
+                        }
+                        if info.endless_just_unlocked {
+                            let _ = write!(text.text, "ENDLESS MODE UNLOCKED!");
+                        }
+                    }
+                }
+
+                set_menu_btn(
+                    app,
+                    self,
+                    0,
+                    VICTORY_NEXT_RECT,
+                    true,
+                    true,
+                    "NEXT PUZZLE",
+                    None,
+                    palette,
+                );
+                set_menu_btn(
+                    app,
+                    self,
+                    1,
+                    VICTORY_MENU_RECT,
+                    true,
+                    false,
+                    "MAIN MENU",
+                    None,
+                    palette,
+                );
+            }
+            Screen::Gameplay => {}
+        }
+    }
+}
+
+fn set_menu_header(
+    app: &mut GameApp,
+    title_id: StableId,
+    sub_id: StableId,
+    title: &str,
+    palette: &ThemePalette,
+) {
+    if let Some(entity) = app.entity(title_id) {
+        if let Ok(mut t) = app.world_mut().world_mut().get::<&mut Transform>(entity) {
+            t.x = 540.0;
+            t.y = palette.baseline_y_single(310.0, 56.0);
+        }
+        if let Ok(mut text) = app.world_mut().world_mut().get::<&mut TextMsdf>(entity) {
+            apply_font(&mut text.font, palette.font_ref);
+            text.color = palette.title_text;
+            text.text.clear();
+            text.text.push_str(title);
+        }
+    }
+    if let Some(entity) = app.entity(sub_id) {
+        if let Ok(mut t) = app.world_mut().world_mut().get::<&mut Transform>(entity) {
+            t.x = 540.0;
+            t.y = palette.baseline_y_single(402.0, 26.0);
+        }
+        if let Ok(mut text) = app.world_mut().world_mut().get::<&mut TextMsdf>(entity) {
+            apply_font(&mut text.font, palette.font_ref);
+            text.color = palette.subtitle_text;
+            text.text.clear();
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn set_menu_btn(
+    app: &mut GameApp,
+    menu: &MenuViewEntities,
+    slot: usize,
+    rect: Rect,
+    enabled: bool,
+    active: bool,
+    label: &str,
+    badge: Option<&str>,
+    palette: &ThemePalette,
+) {
+    let (fill, border, txt_color) = if !enabled {
+        (
+            palette.btn_disabled_fill,
+            palette.btn_disabled_border,
+            palette.btn_disabled_text,
+        )
+    } else if active {
+        (
+            palette.btn_active_fill,
+            palette.btn_active_border,
+            palette.btn_active_text,
+        )
+    } else {
+        (palette.btn_fill, palette.btn_border, palette.btn_text)
+    };
+
+    set_shape_rect_styled(app, menu.buttons[slot], rect, 16.0, fill, border, 4.0);
+    if let Some(entity) = app.entity(menu.btn_labels[slot]) {
+        if let Ok(mut t) = app.world_mut().world_mut().get::<&mut Transform>(entity) {
+            t.x = if badge.is_some() {
+                rect.cx - rect.w * 0.5 + 38.0
+            } else {
+                rect.cx
+            };
+            t.y = palette.baseline_y_single(rect.cy, 34.0);
+        }
+        if let Ok(mut text) = app.world_mut().world_mut().get::<&mut TextMsdf>(entity) {
+            apply_font(&mut text.font, palette.font_ref);
+            text.align = if badge.is_some() {
+                TextAlign::Left
+            } else {
+                TextAlign::Center
+            };
+            text.color = txt_color;
+            text.text.clear();
+            text.text.push_str(label);
+        }
+    }
+    if let Some(b) = badge {
+        if let Some(entity) = app.entity(menu.btn_badges[slot]) {
+            if let Ok(mut t) = app.world_mut().world_mut().get::<&mut Transform>(entity) {
+                t.x = rect.cx + rect.w * 0.5 - 38.0;
+                t.y = palette.baseline_y_single(rect.cy, 24.0);
+            }
+            if let Ok(mut text) = app.world_mut().world_mut().get::<&mut TextMsdf>(entity) {
+                apply_font(&mut text.font, palette.font_ref);
+                text.color = if enabled {
+                    palette.subtitle_text
+                } else {
+                    palette.btn_disabled_text
+                };
+                text.text.clear();
+                text.text.push_str(b);
+            }
+        }
+    } else {
+        set_text_alpha(app, menu.btn_badges[slot], 0.0);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn set_menu_btn_with_badge(
+    app: &mut GameApp,
+    menu: &MenuViewEntities,
+    slot: usize,
+    rect: Rect,
+    enabled: bool,
+    label: &str,
+    diff: Difficulty,
+    save: &SaveData,
+    continue_only: bool,
+    palette: &ThemePalette,
+) {
+    set_menu_btn(
+        app,
+        menu,
+        slot,
+        rect,
+        enabled,
+        false,
+        label,
+        Some(""),
+        palette,
+    );
+    if let Some(entity) = app.entity(menu.btn_badges[slot])
+        && let Ok(mut text) = app.world_mut().world_mut().get::<&mut TextMsdf>(entity)
+    {
+        text.text.clear();
+        if diff == Difficulty::Endless {
+            if save.progress.is_endless_unlocked() {
+                let _ = write!(text.text, "{} CLEARED", save.progress.endless_cleared);
+            } else {
+                let _ = write!(
+                    text.text,
+                    "LOCKED {}/{}",
+                    save.progress.total_fixed_cleared(),
+                    PUZZLES_PER_DIFFICULTY * 3
+                );
+            }
+        } else if continue_only {
+            if save.slot_in_progress(diff) {
+                let slot_data = &save.active_slots[diff.slot_index()];
+                let _ = write!(text.text, "#{} IN PROGRESS", slot_data.puzzle_index + 1);
+            } else {
+                text.text.push_str("NO SAVE");
+            }
+        } else {
+            let _ = write!(
+                text.text,
+                "{}/{}",
+                save.progress.cleared_count(diff),
+                PUZZLES_PER_DIFFICULTY
+            );
+        }
+    }
+}
+
+fn sync_menu_toast(
+    app: &mut GameApp,
+    bg_id: StableId,
+    text_id: StableId,
+    kind: ToastKind,
+    palette: &ThemePalette,
+) {
+    let ToastKind::ComingSoon(msg) = kind else {
+        set_shape_visible(app, bg_id, false);
+        set_text_alpha(app, text_id, 0.0);
+        return;
+    };
+    set_shape_rect_styled(
+        app,
+        bg_id,
+        MENU_TOAST_RECT,
+        12.0,
+        palette.toast_info_fill,
+        palette.toast_info_border,
+        3.0,
+    );
+    if let Some(entity) = app.entity(text_id) {
+        if let Ok(mut t) = app.world_mut().world_mut().get::<&mut Transform>(entity) {
+            t.x = MENU_TOAST_RECT.cx;
+            t.y = palette.baseline_y_single(MENU_TOAST_RECT.cy, 24.0);
+        }
+        if let Ok(mut text) = app.world_mut().world_mut().get::<&mut TextMsdf>(entity) {
+            apply_font(&mut text.font, palette.font_ref);
+            text.color = palette.btn_text;
+            text.text.clear();
+            text.text.push_str(msg);
         }
     }
 }
@@ -935,6 +1930,7 @@ fn sync_dividers(
     dividers: &[StableId; 4],
     difficulty: Difficulty,
     paused: bool,
+    color: [f32; 4],
 ) {
     if paused {
         for &id in dividers {
@@ -947,7 +1943,6 @@ fn sync_dividers(
     let cell_side = GRID_SIDE / size as f32;
 
     let mut used = 0usize;
-    // Vertical box dividers (`box_cols`, `2 * box_cols`, ...).
     let mut c = box_cols;
     while c < size && used < 4 {
         let x = GRID_LEFT + c as f32 * cell_side;
@@ -958,11 +1953,11 @@ fn sync_dividers(
             GRID_CENTER_Y,
             SUBBOX_DIVIDER_WIDTH,
             GRID_SIDE,
+            color,
         );
         used += 1;
         c += box_cols;
     }
-    // Horizontal box dividers (`box_rows`, `2 * box_rows`, ...).
     let mut r = box_rows;
     while r < size && used < 4 {
         let y = GRID_TOP + r as f32 * cell_side;
@@ -973,6 +1968,7 @@ fn sync_dividers(
             y,
             GRID_SIDE,
             SUBBOX_DIVIDER_WIDTH,
+            color,
         );
         used += 1;
         r += box_rows;
@@ -982,7 +1978,7 @@ fn sync_dividers(
     }
 }
 
-fn set_divider(app: &mut GameApp, id: StableId, cx: f32, cy: f32, w: f32, h: f32) {
+fn set_divider(app: &mut GameApp, id: StableId, cx: f32, cy: f32, w: f32, h: f32, color: [f32; 4]) {
     if let Some(entity) = app.entity(id) {
         if let Ok(mut t) = app.world_mut().world_mut().get::<&mut Transform>(entity) {
             t.x = cx;
@@ -992,61 +1988,140 @@ fn set_divider(app: &mut GameApp, id: StableId, cx: f32, cy: f32, w: f32, h: f32
         }
         if let Ok(mut s) = app.world_mut().world_mut().get::<&mut ShapeSdf>(entity) {
             s.size = [w, h];
+            s.fill = color;
+            s.border = color;
         }
     }
 }
 
-fn sync_toast(app: &mut GameApp, bg_id: StableId, text_id: StableId, kind: ToastKind) {
+fn sync_toast(
+    app: &mut GameApp,
+    bg_id: StableId,
+    text_id: StableId,
+    kind: ToastKind,
+    palette: &ThemePalette,
+) {
     if kind == ToastKind::None {
         set_shape_visible(app, bg_id, false);
-        set_text_visible(app, text_id, false);
+        set_text_alpha(app, text_id, 0.0);
         return;
     }
     let (fill, border) = match kind {
-        ToastKind::Errors(_) => (NokiaPalette::TOAST_ERR_FILL, NokiaPalette::TOAST_ERR_BORDER),
-        _ => (
-            NokiaPalette::TOAST_INFO_FILL,
-            NokiaPalette::TOAST_INFO_BORDER,
-        ),
+        ToastKind::Errors(_) => (palette.toast_err_fill, palette.toast_err_border),
+        _ => (palette.toast_info_fill, palette.toast_info_border),
     };
-    if let Some(entity) = app.entity(bg_id) {
+    set_shape_style(app, bg_id, true, fill, border);
+    if let Some(entity) = app.entity(text_id) {
         if let Ok(mut t) = app.world_mut().world_mut().get::<&mut Transform>(entity) {
+            t.y = palette.baseline_y_single(TOAST_RECT.cy, 26.0);
+        }
+        if let Ok(mut text) = app.world_mut().world_mut().get::<&mut TextMsdf>(entity) {
+            apply_font(&mut text.font, palette.font_ref);
+            text.color = match kind {
+                ToastKind::Errors(_) => palette.error_text,
+                _ => palette.btn_text,
+            };
+            text.text.clear();
+            match kind {
+                ToastKind::None => {}
+                ToastKind::ValidIncomplete => {
+                    text.text.push_str("LOOKS GOOD SO FAR!");
+                }
+                ToastKind::Errors(n) => {
+                    let _ = write!(text.text, "{n} WRONG CELL(S) HIGHLIGHTED");
+                }
+                ToastKind::Won => {
+                    text.text.push_str("PUZZLE CLEARED!");
+                }
+                ToastKind::Paused => {
+                    text.text.push_str("PAUSED");
+                }
+                ToastKind::ModeSwitched(diff) => {
+                    let label = match diff {
+                        Difficulty::Easy => "EASY 6X6",
+                        Difficulty::Normal => "NORMAL 9X9",
+                        Difficulty::Hard => "HARD 9X9",
+                        Difficulty::Endless => "ENDLESS 9X9",
+                    };
+                    text.text.push_str(label);
+                }
+                ToastKind::ComingSoon(msg) => {
+                    text.text.push_str(msg);
+                }
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn sync_button_text(
+    app: &mut GameApp,
+    btn_id: StableId,
+    text_id: StableId,
+    rect: Rect,
+    size_px: f32,
+    fill: [f32; 4],
+    border: [f32; 4],
+    txt_color: [f32; 4],
+    label: &str,
+    palette: &ThemePalette,
+) {
+    set_shape_style(app, btn_id, true, fill, border);
+    if let Some(entity) = app.entity(text_id) {
+        if let Ok(mut t) = app.world_mut().world_mut().get::<&mut Transform>(entity) {
+            t.y = palette.baseline_y_single(rect.cy, size_px);
+        }
+        if let Ok(mut text) = app.world_mut().world_mut().get::<&mut TextMsdf>(entity) {
+            apply_font(&mut text.font, palette.font_ref);
+            text.color = txt_color;
+            text.text.clear();
+            text.text.push_str(label);
+        }
+    }
+}
+
+fn set_shape_rect_styled(
+    app: &mut GameApp,
+    id: StableId,
+    rect: Rect,
+    corner_radius: f32,
+    fill: [f32; 4],
+    border: [f32; 4],
+    border_width: f32,
+) {
+    if let Some(entity) = app.entity(id) {
+        if let Ok(mut t) = app.world_mut().world_mut().get::<&mut Transform>(entity) {
+            t.x = rect.cx;
+            t.y = rect.cy;
             t.scale_x = 1.0;
             t.scale_y = 1.0;
         }
         if let Ok(mut s) = app.world_mut().world_mut().get::<&mut ShapeSdf>(entity) {
+            s.size = [rect.w, rect.h];
+            s.corner_radius = corner_radius;
             s.fill = fill;
             s.border = border;
+            s.border_width = border_width;
         }
     }
-    if let Some(entity) = app.entity(text_id)
-        && let Ok(mut text) = app.world_mut().world_mut().get::<&mut TextMsdf>(entity)
-    {
-        text.color = NokiaPalette::BTN_TEXT;
-        text.text.clear();
-        match kind {
-            ToastKind::None => {}
-            ToastKind::ValidIncomplete => {
-                text.text.push_str("LOOKS GOOD SO FAR!");
-            }
-            ToastKind::Errors(n) => {
-                let _ = write!(text.text, "{n} WRONG CELL(S) HIGHLIGHTED");
-            }
-            ToastKind::Won => {
-                text.text.push_str("PUZZLE CLEARED!");
-            }
-            ToastKind::Paused => {
-                text.text.push_str("PAUSED");
-            }
-            ToastKind::ModeSwitched(diff) => {
-                let label = match diff {
-                    Difficulty::Easy => "SWITCHED TO EASY 6X6",
-                    Difficulty::Normal => "SWITCHED TO NORMAL 9X9",
-                    Difficulty::Hard => "SWITCHED TO HARD 9X9",
-                    Difficulty::Endless => "SWITCHED TO ENDLESS 9X9",
-                };
-                text.text.push_str(label);
-            }
+}
+
+fn set_shape_style(
+    app: &mut GameApp,
+    id: StableId,
+    visible: bool,
+    fill: [f32; 4],
+    border: [f32; 4],
+) {
+    let scale = if visible { 1.0 } else { 0.0 };
+    if let Some(entity) = app.entity(id) {
+        if let Ok(mut t) = app.world_mut().world_mut().get::<&mut Transform>(entity) {
+            t.scale_x = scale;
+            t.scale_y = scale;
+        }
+        if let Ok(mut s) = app.world_mut().world_mut().get::<&mut ShapeSdf>(entity) {
+            s.fill = fill;
+            s.border = border;
         }
     }
 }
@@ -1061,15 +2136,24 @@ fn set_shape_visible(app: &mut GameApp, id: StableId, visible: bool) {
     }
 }
 
-fn set_text_visible(app: &mut GameApp, id: StableId, visible: bool) {
+fn set_text_alpha(app: &mut GameApp, id: StableId, alpha: f32) {
     if let Some(entity) = app.entity(id)
         && let Ok(mut text) = app.world_mut().world_mut().get::<&mut TextMsdf>(entity)
     {
-        if visible {
-            text.color[3] = 1.0;
-        } else {
-            text.text.clear();
-            text.color[3] = 0.0;
-        }
+        text.color[3] = alpha;
+    }
+}
+
+fn apply_font(dst: &mut String, font_ref: &str) {
+    if dst != font_ref {
+        dst.clear();
+        dst.push_str(font_ref);
+    }
+}
+
+fn reserve_string(s: &mut String, target: usize) {
+    let extra = target.saturating_sub(s.capacity());
+    if extra > 0 {
+        s.reserve(extra);
     }
 }

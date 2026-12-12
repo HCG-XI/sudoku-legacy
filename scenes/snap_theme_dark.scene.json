@@ -1,0 +1,65 @@
+{
+  "version": 1,
+  "name": "Sudoku Legacy (Dark Minimal Theme)",
+  "demo_motion": false,
+  "canvas": {
+    "width": 1080,
+    "height": 2400,
+    "background": [0.045, 0.05, 0.065, 1.0]
+  },
+  "root_entities": [
+    {
+      "id": 1,
+      "name": "director",
+      "components": { "Transform": { "x": 0.0, "y": 0.0 } }
+    },
+    {
+      "id": 2,
+      "name": "camera",
+      "components": {
+        "Transform": { "x": 540.0, "y": 1200.0 },
+        "Camera2D": { "x": 540.0, "y": 1200.0, "zoom": 1.0 }
+      }
+    },
+    {
+      "id": 3,
+      "name": "header_title",
+      "components": {
+        "Transform": { "x": 54.0, "y": 202.625 },
+        "TextMsdf": {
+          "font": "../assets/fonts/silkscreen.msdf.json",
+          "text": "SUDOKU LEGACY",
+          "size": 34.0,
+          "color": [0.95, 0.97, 1.0, 1.0],
+          "z_layer": 10.0,
+          "align": "left"
+        }
+      }
+    },
+    {
+      "id": 4,
+      "name": "modern_font_preload",
+      "components": {
+        "Transform": { "x": -1000.0, "y": -1000.0 },
+        "TextMsdf": {
+          "font": "../assets/fonts/sans.msdf.json",
+          "text": "0",
+          "size": 24.0,
+          "color": [0.0, 0.0, 0.0, 0.0],
+          "z_layer": 0.0,
+          "align": "left"
+        }
+      }
+    },
+    {
+      "id": 5,
+      "name": "theme_dark",
+      "components": { "Transform": { "x": 0.0, "y": 0.0 } }
+    },
+    {
+      "id": 6,
+      "name": "demo_notes",
+      "components": { "Transform": { "x": 0.0, "y": 0.0 } }
+    }
+  ]
+}

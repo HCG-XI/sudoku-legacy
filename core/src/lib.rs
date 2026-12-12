@@ -1,12 +1,16 @@
-//! Game logic: components, fixed systems and plugin registration.
+//! Game logic: components, fixed systems, state persistence, and plugin registration.
 //!
 //! This crate is an `rlib` so both the Android `cdylib` and the host
 //! binary link the same code without disabling Fat LTO.
 
 pub mod game;
+pub mod state;
 pub mod ui;
 
 use mp_runtime::prelude::*;
+
+pub use state::{SAVE_KEY, SAVE_MAX_BYTES};
+pub use ui::{apply_loaded_save, on_back_press, on_focus_lost, take_pending_save};
 
 #[derive(Default)]
 pub struct SudokuLegacy;

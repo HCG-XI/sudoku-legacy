@@ -1290,22 +1290,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "mp_player_host"
-version = "0.1.0"
-dependencies = [
- "log",
- "mp_android",
- "mp_core",
- "mp_platform",
- "mp_render",
- "mp_render_2d",
- "mp_runtime",
- "mp_schema",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "mp_render"
 version = "0.1.0"
 dependencies = [
@@ -2602,7 +2586,10 @@ version = "0.1.0"
 dependencies = [
  "log",
  "mp_android",
- "mp_player_host",
+ "mp_core",
+ "mp_platform",
+ "mp_render",
+ "mp_render_2d",
  "mp_runtime",
  "mp_schema",
  "sudoku-legacy-core",

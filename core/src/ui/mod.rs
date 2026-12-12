@@ -1,17 +1,25 @@
-//! 2D UI layout, grid rendering, and touch screen controllers.
+//! 2D UI layout, themes, grid/menu rendering, and touch screen controllers.
 
 pub mod grid_view;
 pub mod screens;
+pub mod theme;
 
 #[cfg(test)]
 mod tests;
 
 pub use grid_view::{
-    BACK_RECT, CANVAS_HEIGHT, CANVAS_WIDTH, CHECK_RECT, ERASE_RECT, GRID_LEFT, GRID_SIDE, GRID_TOP,
-    GridViewEntities, GridViewState, NOTES_RECT, PAUSE_RECT, Rect, TIMER_RECT, ToastKind,
-    UNDO_RECT, cell_rect, numpad_rect,
+    AllViewEntities, AppViewState, BACK_RECT, CANVAS_HEIGHT, CANVAS_WIDTH, CHECK_RECT, ERASE_RECT,
+    GRID_LEFT, GRID_SIDE, GRID_TOP, GridViewEntities, HOWTO_CARD_RECT, MENU_BACK_RECT,
+    MENU_TOAST_RECT, MenuViewEntities, NOTES_RECT, PAUSE_RECT, Rect, SETTINGS_BACK_RECT,
+    TIMER_RECT, ToastKind, UNDO_RECT, VICTORY_CARD_RECT, VICTORY_MENU_RECT, VICTORY_NEXT_RECT,
+    cell_rect, diff_btn_rect, main_menu_btn_rect, numpad_rect, settings_btn_rect, theme_chip_rect,
 };
 pub use screens::{
-    ERROR_FLASH_TICKS, GameplaySnapshot, GameplayState, TOAST_TICKS, UiAction, hit_test,
-    initialize_gameplay, process_gameplay_input, sync_gameplay_render, tick_gameplay_timers,
+    ERROR_FLASH_TICKS, GameplaySnapshot, GameplayState, TOAST_TICKS, UiAction, apply_loaded_save,
+    hit_test, hit_test_screen, initialize_gameplay, on_back_press, on_focus_lost,
+    process_gameplay_input, sync_gameplay_render, take_pending_save, tick_gameplay_timers,
+};
+pub use theme::{
+    CLASSIC_PAPER, DARK_MINIMAL, MODERN_FONT_REF, PIXEL_FONT_REF, RETRO_NOKIA, ThemeId,
+    ThemePalette,
 };
