@@ -18,12 +18,18 @@ mod android_host {
     use mp_render_2d::{
         CameraView, Font, QuadBatch, QuadInstance, Renderer2D, Texture2D, fit_viewport,
     };
+    use mp_runtime::prelude::{
+        AdReply, AuthReply, ConsentReply, decode_ad_reply, decode_auth_reply, decode_consent_reply,
+        decode_gpgs_op_reply,
+    };
     use mp_runtime::{GameApp, GamePlugin, TouchEvent};
     use mp_schema::validate_scene;
+    use sudoku_legacy_core::services::SERVICE_QUEUE_CAP;
     use sudoku_legacy_core::{
-        HapticCue, SAVE_KEY, SAVE_MAX_BYTES, SudokuLegacy, apply_loaded_save,
-        haptic_primitive_for_cue, on_back_press, on_focus_lost, take_pending_haptics,
-        take_pending_save,
+        HapticCue, SAVE_KEY, SAVE_MAX_BYTES, ServiceCommand, SudokuLegacy, apply_loaded_save,
+        haptic_primitive_for_cue, on_ad_reply, on_auth_reply, on_back_press, on_consent_reply,
+        on_focus_lost, on_services_startup, take_pending_haptics, take_pending_save,
+        take_pending_services,
     };
 
     const SCENE_PATH: &str = "scenes/main.scene.json";
@@ -40,6 +46,7 @@ mod android_host {
         audio_focus_held: bool,
         ducked: bool,
         save_loaded: bool,
+        services_started: bool,
         save_buf: [u8; SAVE_MAX_BYTES],
     }
 
@@ -75,6 +82,7 @@ mod android_host {
                 audio_focus_held: true,
                 ducked: false,
                 save_loaded: false,
+                services_started: false,
                 save_buf: [0u8; SAVE_MAX_BYTES],
             }
         }
@@ -91,6 +99,82 @@ mod android_host {
             for &cue in &cues[..count] {
                 let (primitive, intensity) = haptic_primitive_for_cue(cue);
                 self.shim.haptics().play_primitive(primitive, intensity);
+            }
+        }
+
+        fn flush_pending_services(&mut self) {
+            let mut cmds = [ServiceCommand::RequestConsent; SERVICE_QUEUE_CAP];
+            let count = take_pending_services(&mut self.app, &mut cmds);
+            for &cmd in &cmds[..count] {
+                match cmd {
+                    ServiceCommand::RequestConsent => {
+                        if let Some(ads) = self.shim.ads() {
+                            ads.request_consent();
+                        }
+                    }
+                    ServiceCommand::LoadBreakInterstitial { ad_unit_id } => {
+                        if let Some(ads) = self.shim.ads() {
+                            ads.load_interstitial(ad_unit_id);
+                        }
+                    }
+                    ServiceCommand::ShowBreakInterstitial { ad_unit_id } => {
+                        if let Some(ads) = self.shim.ads() {
+                            ads.show_interstitial(ad_unit_id);
+                        }
+                    }
+                    ServiceCommand::LoadWatchAdRewarded { ad_unit_id } => {
+                        if let Some(ads) = self.shim.ads() {
+                            ads.load_rewarded(ad_unit_id);
+                        }
+                    }
+                    ServiceCommand::ShowWatchAdRewarded { ad_unit_id } => {
+                        if let Some(ads) = self.shim.ads() {
+                            ads.show_rewarded(ad_unit_id);
+                        }
+                    }
+                    ServiceCommand::SignInPlayGames => {
+                        if let Some(games) = self.shim.game_services() {
+                            games.request_sign_in();
+                        }
+                    }
+                    ServiceCommand::UnlockAchievement { achievement_id } => {
+                        if let Some(games) = self.shim.game_services() {
+                            games.unlock_achievement(achievement_id);
+                        }
+                    }
+                    ServiceCommand::SubmitScore {
+                        leaderboard_id,
+                        score,
+                    } => {
+                        if let Some(games) = self.shim.game_services() {
+                            games.submit_score(leaderboard_id, score);
+                        }
+                    }
+                    ServiceCommand::SubmitEndlessVerifiedScore {
+                        leaderboard_id,
+                        score,
+                        proof,
+                    } => {
+                        log::info!(
+                            "submitting verified endless score={score} idx={} hash={:#018x}",
+                            proof.endless_index,
+                            proof.state_hash
+                        );
+                        if let Some(games) = self.shim.game_services() {
+                            games.submit_score(leaderboard_id, score);
+                        }
+                    }
+                    ServiceCommand::ShowAchievementsUi => {
+                        if let Some(games) = self.shim.game_services() {
+                            games.show_achievements_ui();
+                        }
+                    }
+                    ServiceCommand::ShowLeaderboardUi { leaderboard_id } => {
+                        if let Some(games) = self.shim.game_services() {
+                            games.show_leaderboard_ui(leaderboard_id);
+                        }
+                    }
+                }
             }
         }
 
@@ -143,9 +227,16 @@ mod android_host {
                     self.app.set_safe_area(insets);
                 }
                 LifecycleEvent::Resume | LifecycleEvent::FocusGained => {
-                    if matches!(event, LifecycleEvent::Resume) && !self.save_loaded {
-                        self.save_loaded = true;
-                        self.shim.storage_read(SAVE_KEY);
+                    if matches!(event, LifecycleEvent::Resume) {
+                        if !self.save_loaded {
+                            self.save_loaded = true;
+                            self.shim.storage_read(SAVE_KEY);
+                        }
+                        if !self.services_started {
+                            self.services_started = true;
+                            on_services_startup(&mut self.app);
+                            self.flush_pending_services();
+                        }
                     }
                     self.paused = false;
                     if self.ducked
@@ -174,6 +265,7 @@ mod android_host {
                 self.app.step();
                 self.flush_pending_save();
                 self.flush_pending_haptics();
+                self.flush_pending_services();
             }
         }
 
@@ -270,6 +362,59 @@ mod android_host {
                         self.shim.dispatch(UiCommand::ExitToHome);
                     } else {
                         self.flush_pending_save();
+                    }
+                }
+                PlatformEvent::ConsentEvent(payload) => match decode_consent_reply(&payload) {
+                    ConsentReply::Status {
+                        can_request_ads, ..
+                    } => {
+                        on_consent_reply(&mut self.app, can_request_ads);
+                        self.flush_pending_services();
+                    }
+                    ConsentReply::Error { message, code } => {
+                        log::warn!("UMP consent error code={code}: {message}");
+                    }
+                    ConsentReply::Unknown => {}
+                },
+                PlatformEvent::AdEvent(payload) => {
+                    let reply = decode_ad_reply(&payload);
+                    if let AdReply::LoadError {
+                        ref kind,
+                        ref detail,
+                        ..
+                    }
+                    | AdReply::ShowError {
+                        ref kind,
+                        ref detail,
+                        ..
+                    } = reply
+                    {
+                        log::warn!("AdMob {kind} error: {detail}");
+                    }
+                    on_ad_reply(&mut self.app, &reply);
+                    self.flush_pending_services();
+                }
+                PlatformEvent::AuthResult(payload) => match decode_auth_reply(&payload) {
+                    AuthReply::SignedIn { display_name, .. } => {
+                        log::info!("Play Games v2 signed in: {:?}", display_name);
+                        on_auth_reply(&mut self.app, true);
+                        self.flush_pending_services();
+                    }
+                    AuthReply::SignedOut { error } => {
+                        log::info!("Play Games v2 signed out: {:?}", error);
+                        on_auth_reply(&mut self.app, false);
+                    }
+                    AuthReply::Unknown => {}
+                },
+                PlatformEvent::OpResult(payload) => {
+                    let reply = decode_gpgs_op_reply(&payload);
+                    if !reply.ok {
+                        log::warn!(
+                            "Play Games op={} failed target={:?} err={:?}",
+                            reply.op,
+                            reply.target,
+                            reply.error
+                        );
                     }
                 }
                 _ => {}

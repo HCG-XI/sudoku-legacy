@@ -11,13 +11,15 @@ use mp_runtime::GameApp;
 use mp_runtime::prelude::*;
 use mp_schema::validate_scene;
 use sudoku_legacy_core::game::Difficulty;
+use sudoku_legacy_core::services::SERVICE_QUEUE_CAP;
 use sudoku_legacy_core::ui::{
     BACK_RECT, CHECK_RECT, ERASE_RECT, NOTES_RECT, PAUSE_RECT, PAUSE_RESUME_RECT,
     PURE_CLASSIC_INFO_RECT, PURE_CLASSIC_POPUP_RECT, SETTINGS_BACK_RECT, UNDO_RECT, cell_rect,
     diff_btn_rect, main_menu_btn_rect, numpad_rect, settings_btn_rect, theme_chip_rect,
 };
 use sudoku_legacy_core::{
-    HapticCue, SAVE_MAX_BYTES, SudokuLegacy, on_focus_lost, take_pending_haptics, take_pending_save,
+    HapticCue, SAVE_MAX_BYTES, ServiceCommand, SudokuLegacy, on_focus_lost, take_pending_haptics,
+    take_pending_save, take_pending_services,
 };
 
 static ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
@@ -85,10 +87,12 @@ fn runtime_menu_themes_gameplay_and_autosave_do_not_allocate() {
     let mut quads: Vec<QuadInstance> = Vec::with_capacity(4096);
     let mut save_buf = [0u8; SAVE_MAX_BYTES];
     let mut haptic_buf = [HapticCue::InputTap; 8];
+    let mut service_buf = [ServiceCommand::RequestConsent; SERVICE_QUEUE_CAP];
     // Warm initialization, entity spawning, audio queue flush, and quad buffer before counting.
     app.run_ticks(2);
     app.quads_into(&mut quads);
     let _ = take_pending_haptics(&mut app, &mut haptic_buf);
+    let _ = take_pending_services(&mut app, &mut service_buf);
 
     let cell = cell_rect(Difficulty::Normal, 0, 2);
     let n1 = numpad_rect(Difficulty::Normal, 1).unwrap();
@@ -136,6 +140,24 @@ fn runtime_menu_themes_gameplay_and_autosave_do_not_allocate() {
                 t,
             ), // Pure Classic
             25 => tap(&mut app, theme_chip_rect(0).cx, theme_chip_rect(0).cy, t), // Retro Nokia
+            27 => tap(
+                &mut app,
+                settings_btn_rect(3).cx,
+                settings_btn_rect(3).cy,
+                t,
+            ), // Leaderboard
+            28 => tap(
+                &mut app,
+                settings_btn_rect(4).cx,
+                settings_btn_rect(4).cy,
+                t,
+            ), // Achievements
+            29 => tap(
+                &mut app,
+                settings_btn_rect(5).cx,
+                settings_btn_rect(5).cy,
+                t,
+            ), // Watch an Ad
             30 => tap(&mut app, SETTINGS_BACK_RECT.cx, SETTINGS_BACK_RECT.cy, t), // Main Menu
             35 => tap(
                 &mut app,
@@ -164,6 +186,7 @@ fn runtime_menu_themes_gameplay_and_autosave_do_not_allocate() {
         }
         app.step();
         let _ = take_pending_haptics(&mut app, &mut haptic_buf);
+        let _ = take_pending_services(&mut app, &mut service_buf);
         app.quads_into(&mut quads);
     }
     let after = ALLOCATIONS.load(Ordering::Relaxed);
@@ -226,6 +249,7 @@ fn runtime_menu_themes_gameplay_and_autosave_do_not_allocate() {
         }
         app.step();
         let _ = take_pending_haptics(&mut app, &mut haptic_buf);
+        let _ = take_pending_services(&mut app, &mut service_buf);
         app.quads_into(&mut quads);
     }
     let after_endless = ALLOCATIONS.load(Ordering::Relaxed);

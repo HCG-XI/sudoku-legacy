@@ -17,9 +17,10 @@ pub use grid_view::{
 };
 pub use screens::{
     ERROR_FLASH_TICKS, GameplaySnapshot, GameplayState, TOAST_TICKS, UiAction, apply_loaded_save,
-    flush_gameplay_audio, hit_test, hit_test_screen, initialize_gameplay, on_back_press,
-    on_focus_lost, process_gameplay_input, sync_gameplay_render, take_pending_haptics,
-    take_pending_save, tick_gameplay_timers,
+    flush_gameplay_audio, hit_test, hit_test_screen, initialize_gameplay, on_ad_reply,
+    on_auth_reply, on_back_press, on_consent_reply, on_focus_lost, on_services_startup,
+    process_gameplay_input, sync_gameplay_render, take_pending_haptics, take_pending_save,
+    take_pending_services, tick_gameplay_timers,
 };
 pub use theme::{
     CLASSIC_PAPER, DARK_MINIMAL, MODERN_FONT_REF, PIXEL_FONT_REF, RETRO_NOKIA, ThemeId,

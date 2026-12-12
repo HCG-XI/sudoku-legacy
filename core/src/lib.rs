@@ -5,15 +5,18 @@
 
 pub mod audio;
 pub mod game;
+pub mod services;
 pub mod state;
 pub mod ui;
 
 use mp_runtime::prelude::*;
 
 pub use audio::{HapticCue, SfxCue, build_clip_bank, haptic_primitive_for_cue};
+pub use services::ServiceCommand;
 pub use state::{SAVE_KEY, SAVE_MAX_BYTES};
 pub use ui::{
-    apply_loaded_save, on_back_press, on_focus_lost, take_pending_haptics, take_pending_save,
+    apply_loaded_save, on_ad_reply, on_auth_reply, on_back_press, on_consent_reply, on_focus_lost,
+    on_services_startup, take_pending_haptics, take_pending_save, take_pending_services,
 };
 
 #[derive(Default)]

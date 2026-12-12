@@ -56,3 +56,12 @@
 - **Issue & Exact Command/Error:** `mp new ... --template rust` generates `src/lib.rs` calling `mp_player_host::PlayerHost::new(&app)` in `android_main`. `PlayerHost` builds `GameApp::from_scene_with_source` (data-only) and never registers the project's custom `GamePlugin` (`SudokuLegacy`) or calls Android `LifecycleEvent::FocusLost` / storage flush hooks.
 - **Workaround / Fix Applied:** Replaced `PlayerHost` in `src/lib.rs` with a dedicated `AndroidSudokuHost` (`impl mp_android::Game`, modeled after `examples/m2_arcade/src/android_host.rs`) that loads the scene with `&SudokuLegacy` and wires `FocusLost`, `StorageService`, and `BackPress`.
 - **Suggested Engine Improvement:** Generate an `android_host` module using the crate's `GamePlugin` in `crates/mp_cli/src/scaffold.rs` (or accept a `&dyn GamePlugin` in `mp_player_host::PlayerHost`).
+
+### [2026-12-13] `mp build android --release --allow-debug-signing` requires both `aarch64` & `x86_64` Rust targets and blocks Google sample AdMob App ID
+- **Phase & Agent:** Phase 6 — Antigravity
+- **Area:** `Build` / `Android` / `Docs`
+- **Issue & Exact Command/Error:**
+  1. Generated `android/app/build.gradle.kts` (`registerCargoNdkBuild`) unconditionally passes `-t arm64-v8a -t x86_64` to `cargo ndk` on every build, so developers on ARM64 devices still fail unless `x86_64-linux-android` is also added via `rustup target add`.
+  2. `checkReleaseInputs()` in `android/app/build.gradle.kts` rejects Google's official sample AdMob App ID (`ca-app-pub-3940256099942544~3347511713`) and sample Play Games ID (`123456789012`) even when `--allow-debug-signing` (`-PmpAllowDebugSigning=true`) is passed for local release smoke-testing.
+- **Workaround / Fix Applied:** Added `x86_64-linux-android` via `rustup target add` and used non-sample syntactically valid staging IDs in `mindpalace.toml` (`admob_app_id` / `play_games_app_id`, clearly marked to swap before Play Store upload) paired with Google's official test ad unit IDs in Rust.
+- **Suggested Engine Improvement:** Document both required Rust Android targets in `docs/ANDROID_AND_MONETIZATION.md`, and optionally allow sample IDs when `-PmpAllowDebugSigning=true` is set (since debug-signed APKs already cannot be published to Play Console).

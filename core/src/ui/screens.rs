@@ -8,6 +8,7 @@ use crate::game::{
     CheckResult, Difficulty, PUZZLES_PER_DIFFICULTY, PuzzleSession, compute_endless_state_hash,
     endless_seed, generate_endless_board, load_board,
 };
+use crate::services::{SERVICE_QUEUE_CAP, ServiceCommand, ServiceQueue};
 use crate::state::{SAVE_MAX_BYTES, SaveData, Screen, VictoryInfo};
 use crate::ui::grid_view::{
     AllViewEntities, AppViewState, BACK_RECT, CHECK_RECT, ERASE_RECT, GRID_LEFT, GRID_SIDE,
@@ -99,6 +100,7 @@ pub struct GameplayState {
     pub victory_info: Option<VictoryInfo>,
     pub pure_classic_info_open: bool,
     pub audio_haptics: AudioHapticQueue,
+    pub services: ServiceQueue,
     pub entities: Option<AllViewEntities>,
     pub visual_dirty: bool,
     pub displayed_secs: u64,
@@ -126,6 +128,7 @@ impl GameplayState {
             victory_info: None,
             pure_classic_info_open: false,
             audio_haptics: AudioHapticQueue::new(),
+            services: ServiceQueue::new(),
             entities: None,
             visual_dirty: true,
             displayed_secs: 0,
@@ -364,7 +367,8 @@ impl GameplayState {
                 }
                 UiAction::SettingsLeaderboard => {
                     self.pure_classic_info_open = false;
-                    self.toast_kind = ToastKind::ComingSoon("PLAY GAMES IN PHASE 6");
+                    self.services.on_show_leaderboard();
+                    self.toast_kind = ToastKind::Info("OPENING LEADERBOARDS...");
                     self.toast_ticks = TOAST_TICKS;
                     self.audio_haptics.push_sfx(SfxCue::Input);
                     self.audio_haptics.push_input_tap();
@@ -372,7 +376,8 @@ impl GameplayState {
                 }
                 UiAction::SettingsAchievements => {
                     self.pure_classic_info_open = false;
-                    self.toast_kind = ToastKind::ComingSoon("ACHIEVEMENTS IN PHASE 6");
+                    self.services.on_show_achievements();
+                    self.toast_kind = ToastKind::Info("OPENING ACHIEVEMENTS...");
                     self.toast_ticks = TOAST_TICKS;
                     self.audio_haptics.push_sfx(SfxCue::Input);
                     self.audio_haptics.push_input_tap();
@@ -380,7 +385,8 @@ impl GameplayState {
                 }
                 UiAction::SettingsWatchAd => {
                     self.pure_classic_info_open = false;
-                    self.toast_kind = ToastKind::ComingSoon("ADMOB IN PHASE 6");
+                    self.services.on_watch_ad_requested();
+                    self.toast_kind = ToastKind::Info("LOADING SUPPORT AD...");
                     self.toast_ticks = TOAST_TICKS;
                     self.audio_haptics.push_sfx(SfxCue::Input);
                     self.audio_haptics.push_input_tap();
@@ -543,6 +549,11 @@ impl GameplayState {
                                     ));
                                 }
                                 self.save.clear_slot(diff);
+                                self.services.on_puzzle_won(
+                                    &info,
+                                    &self.save.progress,
+                                    &self.session.board.cells,
+                                );
                                 self.victory_info = Some(info);
                                 self.error_flash_ticks = 0;
                                 self.toast_kind = ToastKind::None;
@@ -1188,4 +1199,109 @@ pub fn take_pending_haptics(app: &mut GameApp, out: &mut [HapticCue; 8]) -> usiz
     } else {
         0
     }
+}
+
+/// Queues startup UMP consent check and Play Games v2 sign-in once.
+pub fn on_services_startup(app: &mut GameApp) {
+    let Some(dir_entity) = app.find_named("director").and_then(|id| app.entity(id)) else {
+        return;
+    };
+    if let Ok(mut state) = app
+        .world_mut()
+        .world_mut()
+        .get::<&mut GameplayState>(dir_entity)
+    {
+        state.services.queue_startup();
+    }
+}
+
+/// Drains pending Play Games / AdMob commands into `out` with zero heap allocation.
+pub fn take_pending_services(
+    app: &mut GameApp,
+    out: &mut [ServiceCommand; SERVICE_QUEUE_CAP],
+) -> usize {
+    let Some(dir_entity) = app.find_named("director").and_then(|id| app.entity(id)) else {
+        return 0;
+    };
+    let Ok(mut state) = app
+        .world_mut()
+        .world_mut()
+        .get::<&mut GameplayState>(dir_entity)
+    else {
+        return 0;
+    };
+    state.services.drain(out)
+}
+
+/// Forwards UMP consent status into [`ServiceQueue`] (gating ad preloads).
+pub fn on_consent_reply(app: &mut GameApp, can_request_ads: bool) {
+    let Some(dir_entity) = app.find_named("director").and_then(|id| app.entity(id)) else {
+        return;
+    };
+    if let Ok(mut state) = app
+        .world_mut()
+        .world_mut()
+        .get::<&mut GameplayState>(dir_entity)
+    {
+        state.services.on_consent_status(can_request_ads);
+    }
+}
+
+/// Forwards Play Games v2 sign-in status into [`ServiceQueue`].
+pub fn on_auth_reply(app: &mut GameApp, signed_in: bool) {
+    let Some(dir_entity) = app.find_named("director").and_then(|id| app.entity(id)) else {
+        return;
+    };
+    if let Ok(mut state) = app
+        .world_mut()
+        .world_mut()
+        .get::<&mut GameplayState>(dir_entity)
+    {
+        state.services.on_auth_result(signed_in);
+    }
+}
+
+/// Forwards typed `AdReply` events into [`ServiceQueue`] (and shows thanks toast on Settings Watch Ad).
+pub fn on_ad_reply(app: &mut GameApp, reply: &AdReply) {
+    let Some(dir_entity) = app.find_named("director").and_then(|id| app.entity(id)) else {
+        return;
+    };
+    if let Ok(mut state) = app
+        .world_mut()
+        .world_mut()
+        .get::<&mut GameplayState>(dir_entity)
+    {
+        match reply {
+            AdReply::Loaded { kind, .. } => {
+                let is_rewarded = kind == "rewarded";
+                let allow_watch = state.screen == Screen::Settings;
+                state.services.on_ad_loaded(is_rewarded, allow_watch);
+            }
+            AdReply::Dismissed { kind, .. } => {
+                state.services.on_ad_dismissed(kind == "rewarded");
+            }
+            AdReply::Rewarded { .. } => {
+                state.services.on_ad_dismissed(true);
+                if state.screen == Screen::Settings {
+                    state.toast_kind = ToastKind::Info("THANKS FOR SUPPORTING!");
+                    state.toast_ticks = TOAST_TICKS;
+                    state.visual_dirty = true;
+                }
+            }
+            AdReply::LoadError { kind, .. } | AdReply::ShowError { kind, .. } => {
+                let is_rewarded = kind == "rewarded";
+                state.services.on_ad_error(is_rewarded);
+                if is_rewarded && state.screen == Screen::Settings {
+                    state.toast_kind = ToastKind::Info("AD UNAVAILABLE OFFLINE");
+                    state.toast_ticks = TOAST_TICKS;
+                    state.visual_dirty = true;
+                }
+            }
+            AdReply::Shown { .. }
+            | AdReply::Initialized
+            | AdReply::InitError { .. }
+            | AdReply::Unknown => {}
+        }
+    }
+    sync_gameplay_render(app);
 }

@@ -167,6 +167,7 @@ pub enum ToastKind {
     Paused,
     ModeSwitched(Difficulty),
     ComingSoon(&'static str),
+    Info(&'static str),
 }
 
 /// Preallocated ECS entity pools for both Gameplay and Menu screens.
@@ -2110,10 +2111,13 @@ fn sync_menu_toast(
     kind: ToastKind,
     palette: &ThemePalette,
 ) {
-    let ToastKind::ComingSoon(msg) = kind else {
-        set_shape_visible(app, bg_id, false);
-        set_text_alpha(app, text_id, 0.0);
-        return;
+    let msg = match kind {
+        ToastKind::ComingSoon(msg) | ToastKind::Info(msg) => msg,
+        _ => {
+            set_shape_visible(app, bg_id, false);
+            set_text_alpha(app, text_id, 0.0);
+            return;
+        }
     };
     set_shape_rect_styled(
         app,
@@ -2282,7 +2286,7 @@ fn sync_toast(
                     };
                     text.text.push_str(label);
                 }
-                ToastKind::ComingSoon(msg) => {
+                ToastKind::ComingSoon(msg) | ToastKind::Info(msg) => {
                     text.text.push_str(msg);
                 }
             }
