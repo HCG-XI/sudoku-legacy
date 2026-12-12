@@ -1,0 +1,495 @@
+import java.util.Properties
+import javax.inject.Inject
+import org.gradle.api.DefaultTask
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.file.FileSystemOperations
+import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.tasks.InputDirectory
+import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
+import org.gradle.api.tasks.TaskAction
+
+plugins {
+    id("com.android.application")
+}
+
+// ---------------------------------------------------------------------------
+// `mp build android` properties. Defaults are relative to this project so a
+// direct Gradle build uses the same release checks as the CLI.
+// ---------------------------------------------------------------------------
+
+val mpProjectRoot = File((findProperty("mpProjectRoot") as String?)
+    ?: rootProject.projectDir.resolve("..").canonicalPath).canonicalFile
+
+val mpRepoRoot = (findProperty("mpRepoRoot") as String?)?.let { File(it).canonicalFile } ?: run {
+    // Walk up to the Cargo *workspace* manifest, not merely the nearest
+    // Cargo.toml: a `--template rust` project keeps its own manifest at the
+    // project root, and building from there would ignore the workspace
+    // `.cargo/config.toml` (and its 16 KB link flags).
+    var dir: File? = mpProjectRoot
+    while (dir != null && !(File(dir, "Cargo.toml").isFile &&
+            File(dir, "Cargo.toml").readText().contains("[workspace]"))) {
+        dir = dir.parentFile
+    }
+    dir ?: mpProjectRoot
+}
+
+// Cargo package to build. `mp` passes `mp_player` for data-only projects, or
+// the project package for `--template rust` projects.
+val mpCargoPackage = (findProperty("mpCargoPackage") as String?)
+    ?: (findProperty("mpLibraryName") as String?)
+    ?: "mp_player"
+
+val mpLibraryName = (findProperty("mpLibraryName") as String?) ?: mpCargoPackage
+val mpAppId = (findProperty("mpAppId") as String?) ?: "com.mindpalace.sudoku_legacy"
+val mpAppLabel = (findProperty("mpAppLabel") as String?) ?: "Sudoku Legacy"
+val mpAppName = (findProperty("mpAppName") as String?) ?: mpAppLabel
+val mpVersionCode = ((findProperty("mpVersionCode") as String?) ?: "1").toInt()
+val mpVersionName = (findProperty("mpVersionName") as String?) ?: "0.1.0"
+val mpMinSdk = ((findProperty("mpMinSdk") as String?) ?: "27").toInt()
+val mpTargetSdk = ((findProperty("mpTargetSdk") as String?) ?: "36").toInt()
+// API level passed to cargo-ndk. It is the manifest minSdk (mp enforces the
+// API 27 floor), so the native code is built for the oldest device it runs on.
+val mpNdkPlatform = (findProperty("mpNdkPlatform") as String?) ?: mpMinSdk.toString()
+val mpOrientation = (findProperty("mpOrientation") as String?) ?: "portrait"
+val mpRelease = (findProperty("mpRelease") as String?)?.toBoolean()
+val mpLocales = providers.gradleProperty("mpLocales").getOrElse("en")
+    .split(',').map { it.trim() }.filter { it.isNotEmpty() }
+
+// Cargo feature list, e.g. "monetization-admob,billing-googleplay".
+// admob and levelplay are mutually exclusive (enforced again by a
+// compile_error! in mp_android and by mp_cli).
+val mpFeatures = (findProperty("mpFeatures") as String?)
+    .orEmpty()
+    .split(',')
+    .map { it.trim() }
+    .filter { it.isNotEmpty() }
+    .toSet()
+
+val mpPackage = "com.mindpalace.sudoku_legacy"
+val sampleAdmobAppId = "ca-app-pub-3940256099942544~3347511713"
+val sampleLevelplayAppKey = "85460dcd"
+val samplePlayGamesAppId = "123456789012"
+val admobAppId = (findProperty("admobAppId") as String?) ?: sampleAdmobAppId
+val levelplayAppKey = (findProperty("levelplayAppKey") as String?) ?: sampleLevelplayAppKey
+val playGamesAppId = (findProperty("playGamesAppId") as String?) ?: samplePlayGamesAppId
+
+// ---------------------------------------------------------------------------
+// FeatureRegistry generation: the base build installs no adapters, so no SDK
+// class is reachable from EngineShim and none enters the base APK.
+// ---------------------------------------------------------------------------
+
+abstract class GenerateFeatureRegistryTask : DefaultTask() {
+    @get:Input
+    abstract val features: org.gradle.api.provider.ListProperty<String>
+
+    @get:Input
+    abstract val packageName: org.gradle.api.provider.Property<String>
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun generate() {
+        val packageName = packageName.get()
+        val dir = outputDir.get().asFile.resolve(packageName.replace('.', '/'))
+        dir.mkdirs()
+        val enabled = features.get().toSet()
+        val body = mutableListOf<String>()
+        if ("monetization-admob" in enabled) {
+            body += "        shim.setAdBridge(new AdMobAdapter(activity));"
+        }
+        if ("monetization-levelplay" in enabled) {
+            body += "        shim.setAdBridge(new LevelPlayAdapter(activity));"
+        }
+        if ("billing-googleplay" in enabled) {
+            body += "        shim.setBillingBridge(new BillingAdapter(activity));"
+        }
+        if ("play-games" in enabled) {
+            body += "        shim.setGamesBridge(new PlayGamesAdapter(activity));"
+        }
+        if ("monetization-admob" in enabled || "monetization-levelplay" in enabled) {
+            body += "        shim.setConsentBridge(new ConsentAdapter(activity));"
+        }
+        if (body.isEmpty()) {
+            body += "        // base build: no feature adapters compiled in"
+        }
+        val source = buildString {
+            appendLine("package $packageName;")
+            appendLine()
+            appendLine("import android.app.Activity;")
+            appendLine()
+            appendLine("/** Generated by app/build.gradle.kts from -PmpFeatures. Do not edit. */")
+            appendLine("public final class FeatureRegistry {")
+            appendLine("    private FeatureRegistry() {}")
+            appendLine()
+            appendLine("    public static void create(Activity activity, EngineShim shim) {")
+            body.forEach { appendLine(it) }
+            appendLine("    }")
+            appendLine("}")
+            appendLine()
+        }
+        File(dir, "FeatureRegistry.java").writeText(source)
+    }
+}
+
+val generateFeatureRegistry = tasks.register("generateFeatureRegistry", GenerateFeatureRegistryTask::class.java) {
+    group = "rust"
+    description = "Generates FeatureRegistry.java for the enabled -PmpFeatures"
+    features.set(mpFeatures.toList())
+    packageName.set(mpPackage)
+    outputDir.set(layout.buildDirectory.dir("generated/mindpalaceFeatures"))
+}
+
+// ---------------------------------------------------------------------------
+// Asset sync: the whole project data set goes into the APK, so the scene and
+// every baked asset keep their relative paths on the device.
+// ---------------------------------------------------------------------------
+
+abstract class SyncGameAssetsTask : DefaultTask() {
+    // The project root itself must never be an input directory: Gradle would
+    // hash `android/.gradle` and `.git` while the build writes them. Only the
+    // scene, asset and host files are inputs.
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val scenesDir: DirectoryProperty
+
+    @get:Optional
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val assetsDir: DirectoryProperty
+
+    @get:Optional
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val hostFile: RegularFileProperty
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @get:Inject
+    abstract val fs: FileSystemOperations
+
+    @TaskAction
+    fun syncAssets() {
+        val out = outputDir.get().asFile
+        fs.sync {
+            into(out)
+            from(scenesDir) {
+                // Recursive: a scaffold may keep scenes in sub-directories
+                // (`scenes/ui/…`), and a single-segment glob silently dropped
+                // them from the APK.
+                include("**/*.json")
+                into("scenes")
+            }
+            if (assetsDir.isPresent) {
+                from(assetsDir) {
+                    // Raw image/font sources are baked into atlases and MSDF
+                    // data; the baked companions must still ship, so the
+                    // recursive exclude never swallows `*.atlas.rgba`.
+                    exclude("**/*.png", "**/*.ttf", "**/*.otf", "**/*.frames.json")
+                }
+            }
+            if (hostFile.isPresent) {
+                from(hostFile) {
+                    include("mp_host.json")
+                }
+            }
+        }
+    }
+}
+
+val syncGameAssets = tasks.register("syncGameAssets", SyncGameAssetsTask::class.java) {
+    group = "rust"
+    description = "Packages the project scenes, assets and mp_host.json"
+    scenesDir.set(mpProjectRoot.resolve("scenes"))
+    val assets = mpProjectRoot.resolve("assets")
+    if (assets.isDirectory) {
+        assetsDir.set(assets)
+    }
+    val host = mpProjectRoot.resolve("mp_host.json")
+    if (host.isFile) {
+        hostFile.set(host)
+    }
+    outputDir.set(layout.buildDirectory.dir("generated/mindpalaceAssets"))
+}
+
+// ---------------------------------------------------------------------------
+// Android configuration
+// ---------------------------------------------------------------------------
+
+android {
+    namespace = "com.mindpalace.sudoku_legacy"
+    compileSdk = 36
+    ndkVersion = "28.2.13676358"
+
+    defaultConfig {
+        applicationId = mpAppId
+        minSdk = mpMinSdk
+        targetSdk = mpTargetSdk
+        versionCode = mpVersionCode
+        versionName = mpVersionName
+        manifestPlaceholders.putAll(
+            mapOf(
+                "mpAppLabel" to mpAppLabel,
+                "mpAppName" to mpAppName,
+                "mpOrientation" to mpOrientation,
+                "mpLibraryName" to mpLibraryName,
+                "admobAppId" to admobAppId,
+                "levelplayAppKey" to levelplayAppKey,
+                "playGamesAppId" to playGamesAppId,
+            )
+        )
+    }
+
+    // Release signing: android/keystore.properties (rootProject is the android/
+    // directory, never android/app/) or MP_KEYSTORE_* environment variables.
+    val keystorePropertiesFile = rootProject.file("keystore.properties")
+    val keystoreProperties = Properties()
+    val hasKeystoreFile = keystorePropertiesFile.isFile
+    if (hasKeystoreFile) {
+        keystorePropertiesFile.inputStream().use { keystoreProperties.load(it) }
+    }
+    fun keystoreValue(key: String): String? =
+        keystoreProperties.getProperty(key)?.takeIf { it.isNotBlank() }
+
+    val envStore = System.getenv("MP_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+    val envStorePassword = System.getenv("MP_KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
+    val envKeyAlias = System.getenv("MP_KEY_ALIAS")?.takeIf { it.isNotBlank() }
+    val envKeyPassword = System.getenv("MP_KEY_PASSWORD")?.takeIf { it.isNotBlank() }
+
+    val fileSigning = hasKeystoreFile &&
+        listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
+            .all { !keystoreValue(it).isNullOrBlank() }
+    val envSigning = listOf(envStore, envStorePassword, envKeyAlias, envKeyPassword)
+        .all { it != null }
+    val hasReleaseSigning = fileSigning || envSigning
+    val allowDebugSigning = (findProperty("mpAllowDebugSigning") as String?) == "true"
+
+    fun checkReleaseInputs() {
+        if (!hasReleaseSigning && !allowDebugSigning) {
+            throw GradleException(
+                "Release signing requires android/keystore.properties or the MP_KEYSTORE_* signing variables. " +
+                    "Use -PmpAllowDebugSigning=true only for local, non-published builds.",
+            )
+        }
+        for ((feature, property, value) in listOf(
+            Triple("monetization-admob", "admobAppId", sampleAdmobAppId),
+            Triple("monetization-levelplay", "levelplayAppKey", sampleLevelplayAppKey),
+            Triple("play-games", "playGamesAppId", samplePlayGamesAppId),
+        )) {
+            val id = (findProperty(property) as String?)?.trim()
+            if (feature in mpFeatures && (id.isNullOrEmpty() || id.equals(value, ignoreCase = true))) {
+                throw GradleException("$feature requires a non-sample -P$property value for release builds.")
+            }
+        }
+    }
+
+    if (mpRelease == true) checkReleaseInputs()
+    // Direct Gradle/Android Studio release builds may not pass -PmpRelease.
+    tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+        doFirst { checkReleaseInputs() }
+    }
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = rootProject.file(
+                    if (fileSigning) keystoreValue("storeFile")!! else envStore!!
+                )
+                storePassword = if (fileSigning) keystoreValue("storePassword")!! else envStorePassword!!
+                keyAlias = if (fileSigning) keystoreValue("keyAlias")!! else envKeyAlias!!
+                keyPassword = if (fileSigning) keystoreValue("keyPassword")!! else envKeyPassword!!
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            signingConfig = when {
+                hasReleaseSigning -> signingConfigs.getByName("release")
+                allowDebugSigning -> signingConfigs.getByName("debug")
+                else -> null
+            }
+            isMinifyEnabled = true
+            ndk {
+                // Play Console native crash symbolication (release only).
+                debugSymbolLevel = "SYMBOL_TABLE"
+            }
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+        }
+    }
+
+    val mpSplits = (findProperty("mpSplits") as String?)?.toBoolean() ?: true
+    if (mpSplits) {
+        splits {
+            abi {
+                isEnable = true
+                reset()
+                include("arm64-v8a", "x86_64")
+                isUniversalApk = false
+            }
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    buildFeatures {
+        buildConfig = false
+        prefab = false
+    }
+
+    packaging {
+        resources {
+            excludes += setOf("kotlin/**", "DebugProbesKt.bin", "META-INF/*.version")
+        }
+        jniLibs {
+            useLegacyPackaging = false
+        }
+    }
+
+    androidResources {
+        localeFilters += mpLocales
+    }
+
+    sourceSets {
+        // Do not let an ignored, stale legacy src/main/jniLibs tree satisfy an
+        // APK build or the release alignment gate.
+        getByName("main").jniLibs.setSrcDirs(emptyList<File>())
+        getByName("debug").jniLibs.srcDir(layout.buildDirectory.dir("generated/mpJniLibs/debug").get().asFile)
+        getByName("release").jniLibs.srcDir(layout.buildDirectory.dir("generated/mpJniLibs/release").get().asFile)
+    }
+
+    lint {
+        abortOnError = false
+    }
+}
+
+dependencies {
+    implementation("androidx.appcompat:appcompat:1.6.1")
+    implementation("androidx.games:games-activity:4.4.0")
+    if ("monetization-admob" in mpFeatures) {
+        implementation("com.google.android.gms:play-services-ads:25.5.0")
+    }
+    if ("monetization-levelplay" in mpFeatures) {
+        implementation("com.unity3d.ads-mediation:mediation-sdk:9.6.0")
+    }
+    if ("monetization-admob" in mpFeatures || "monetization-levelplay" in mpFeatures) {
+        implementation("com.google.android.ump:user-messaging-platform:4.0.0")
+    }
+    if ("billing-googleplay" in mpFeatures) {
+        implementation("com.android.billingclient:billing:9.1.0")
+    }
+    if ("play-games" in mpFeatures) {
+        implementation("com.google.android.gms:play-services-games-v2:22.1.0")
+    }
+}
+
+androidComponents {
+    onVariants { variant ->
+        variant.sources.assets?.addGeneratedSourceDirectory(
+            syncGameAssets,
+            SyncGameAssetsTask::outputDir,
+        )
+        variant.sources.java?.addGeneratedSourceDirectory(
+            generateFeatureRegistry,
+            GenerateFeatureRegistryTask::outputDir,
+        )
+        if ("monetization-admob" in mpFeatures) {
+            variant.sources.java?.addStaticSourceDirectory("src/features/admob/java")
+            variant.sources.manifests?.addStaticManifestFile("src/features/admob/AndroidManifest.xml")
+        }
+        if ("monetization-levelplay" in mpFeatures) {
+            variant.sources.java?.addStaticSourceDirectory("src/features/levelplay/java")
+            variant.sources.manifests?.addStaticManifestFile("src/features/levelplay/AndroidManifest.xml")
+            variant.sources.res?.addStaticSourceDirectory("src/features/levelplay/res")
+        }
+        if ("monetization-admob" in mpFeatures || "monetization-levelplay" in mpFeatures) {
+            variant.sources.java?.addStaticSourceDirectory("src/features/ads-common/java")
+        }
+        if ("billing-googleplay" in mpFeatures) {
+            variant.sources.java?.addStaticSourceDirectory("src/features/billing/java")
+            variant.sources.manifests?.addStaticManifestFile("src/features/billing/AndroidManifest.xml")
+        }
+        if ("play-games" in mpFeatures) {
+            variant.sources.java?.addStaticSourceDirectory("src/features/playgames/java")
+            variant.sources.manifests?.addStaticManifestFile("src/features/playgames/AndroidManifest.xml")
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Native build: one cargo-ndk invocation. 16 KB linker flags live in the
+// engine workspace `.cargo/config.toml` (copied for `--template rust`).
+// ---------------------------------------------------------------------------
+
+fun registerCargoNdkBuild(taskName: String, variant: String, defaultRelease: Boolean) =
+    tasks.register(taskName, Exec::class.java) {
+    group = "rust"
+    description = "Builds lib$mpCargoPackage.so for $variant via cargo-ndk"
+
+    workingDir = mpRepoRoot
+
+    val localProperties = Properties().apply {
+        val file = rootProject.projectDir.resolve("local.properties")
+        if (file.exists()) {
+            file.inputStream().use { load(it) }
+        }
+    }
+    val ndkHome = System.getenv("ANDROID_NDK_HOME")
+        ?: System.getenv("ANDROID_NDK_ROOT")
+        ?: localProperties.getProperty("sdk.dir")?.let { "$it/ndk/28.2.13676358" }
+    if (ndkHome != null) {
+        environment("ANDROID_NDK_HOME", ndkHome)
+    }
+
+    val jniLibsDir = layout.buildDirectory.dir("generated/mpJniLibs/$variant").get().asFile
+    outputs.dir(jniLibsDir)
+    // Gradle cannot model Cargo's selected features/profile and Rust source
+    // graph as task inputs. Always invoke Cargo so changes never certify a
+    // cached native output; Cargo itself still reuses its incremental cache.
+    outputs.upToDateWhen { false }
+    val command = mutableListOf(
+        "cargo",
+        "ndk",
+        "-t", "arm64-v8a",
+        "-t", "x86_64",
+        "--platform", mpNdkPlatform,
+        "-o", jniLibsDir.absolutePath,
+        "build",
+    )
+    if (mpRelease ?: defaultRelease) {
+        command += "--release"
+    }
+    command += listOf("--lib", "-p", mpCargoPackage)
+    // An enabled SDK is linked only when its Cargo feature reaches the
+    // cdylib. Without this the APK compiles the base engine and every adapter
+    // class falls back to the "no feature adapters" registry.
+    if (mpFeatures.isNotEmpty()) {
+        command += listOf("--features", mpFeatures.joinToString(","))
+    }
+    // cargo-ndk copies a `.so` only for a crate it actually compiled; a cached
+    // build leaves the previous profile's library in place, so a debug build
+    // followed by a release build would package (and 16 KB-check) the debug
+    // library. Clear the output directory so every variant writes its own.
+    doFirst { delete(jniLibsDir) }
+    commandLine(command)
+}
+
+val cargoNdkBuildDebug = registerCargoNdkBuild("cargoNdkBuildDebug", "debug", false)
+val cargoNdkBuildRelease = registerCargoNdkBuild("cargoNdkBuildRelease", "release", true)
+
+tasks.matching { it.name == "preDebugBuild" }.configureEach {
+    dependsOn(cargoNdkBuildDebug, syncGameAssets)
+}
+tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+    dependsOn(cargoNdkBuildRelease, syncGameAssets)
+}

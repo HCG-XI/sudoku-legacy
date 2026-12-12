@@ -1,0 +1,294 @@
+package com.mindpalace.sudoku_legacy;
+
+import android.app.Activity;
+
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+
+import com.google.android.gms.ads.AdListener;
+import com.google.android.gms.ads.AdRequest;
+import com.google.android.gms.ads.AdSize;
+import com.google.android.gms.ads.AdView;
+import com.google.android.gms.ads.FullScreenContentCallback;
+import com.google.android.gms.ads.LoadAdError;
+import com.google.android.gms.ads.MobileAds;
+import com.google.android.gms.ads.interstitial.InterstitialAd;
+import com.google.android.gms.ads.interstitial.InterstitialAdLoadCallback;
+import com.google.android.gms.ads.rewarded.RewardedAd;
+import com.google.android.gms.ads.rewarded.RewardedAdLoadCallback;
+
+import org.json.JSONException;
+import org.json.JSONObject;
+
+/**
+ * AdMob adapter. Compiled only when the {@code monetization-admob} Cargo
+ * feature is on; Gradle adds {@code com.google.android.gms:play-services-ads}
+ * and this source set together, so the base APK never contains AdMob classes.
+ *
+ * <p>The ad unit id is the placement string sent from Rust.
+ */
+public final class AdMobAdapter implements AdBridge {
+    private final Activity activity;
+    // SDK callbacks arrive on the UI thread, but Rust may dispatch a show on
+    // the game thread before it hops; volatile keeps the read/write visible.
+    private volatile InterstitialAd interstitial;
+    private volatile RewardedAd rewarded;
+    private FrameLayout bannerContainer;
+    private AdView bannerView;
+    private String bannerPlacement;
+    private boolean initializationStarted;
+
+    public AdMobAdapter(Activity activity) {
+        this.activity = activity;
+    }
+
+    /** Called only by an ad load, after the game has had a chance to request consent. */
+    private void ensureInitialized() {
+        if (initializationStarted) return;
+        initializationStarted = true;
+        MobileAds.initialize(activity, initializationStatus -> { });
+    }
+
+    @Override
+    public void loadInterstitial(String placement) {
+        ensureInitialized();
+        InterstitialAd.load(activity, placement, new AdRequest.Builder().build(),
+                new InterstitialAdLoadCallback() {
+                    @Override
+                    public void onAdLoaded(InterstitialAd ad) {
+                        interstitial = ad;
+                        ad.setFullScreenContentCallback(contentCallback("interstitial", placement));
+                        emit("loaded", "interstitial", placement, null);
+                    }
+
+                    @Override
+                    public void onAdFailedToLoad(LoadAdError error) {
+                        emit("load_error", "interstitial", placement, error.getMessage());
+                    }
+                });
+    }
+
+    @Override
+    public void showInterstitial(String placement) {
+        InterstitialAd ad = interstitial;
+        if (ad == null) {
+            emit("show_error", "interstitial", placement, "not loaded");
+            return;
+        }
+        ad.show(activity);
+    }
+
+    @Override
+    public void loadRewarded(String placement) {
+        ensureInitialized();
+        RewardedAd.load(activity, placement, new AdRequest.Builder().build(),
+                new RewardedAdLoadCallback() {
+                    @Override
+                    public void onAdLoaded(RewardedAd ad) {
+                        rewarded = ad;
+                        ad.setFullScreenContentCallback(contentCallback("rewarded", placement));
+                        emit("loaded", "rewarded", placement, null);
+                    }
+
+                    @Override
+                    public void onAdFailedToLoad(LoadAdError error) {
+                        emit("load_error", "rewarded", placement, error.getMessage());
+                    }
+                });
+    }
+
+    @Override
+    public void showRewarded(String placement) {
+        RewardedAd ad = rewarded;
+        if (ad == null) {
+            emit("show_error", "rewarded", placement, "not loaded");
+            return;
+        }
+        ad.show(activity, rewardItem -> emitReward(
+                placement,
+                rewardItem == null ? "" : rewardItem.getType(),
+                rewardItem == null ? 0 : rewardItem.getAmount()));
+    }
+
+    // ------------------------------------------------------------------
+    // Banner (bottom overlay; height reported in physical px on load)
+    // ------------------------------------------------------------------
+
+    @Override
+    public void loadBanner(String placement) {
+        ensureInitialized();
+        destroyBannerInternal();
+        bannerPlacement = placement;
+        bannerContainer = new FrameLayout(activity);
+        bannerContainer.setLayoutParams(new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        bannerContainer.setClickable(false);
+        ViewGroup decor = (ViewGroup) activity.getWindow().getDecorView();
+        if (bannerContainer.getParent() == null) {
+            decor.addView(bannerContainer);
+        }
+
+        bannerView = new AdView(activity);
+        int widthDp = Math.round(activity.getResources().getDisplayMetrics().widthPixels
+                / activity.getResources().getDisplayMetrics().density);
+        bannerView.setAdSize(AdSize.getCurrentOrientationAnchoredAdaptiveBannerAdSize(activity, widthDp));
+        bannerView.setAdUnitId(placement);
+        bannerView.setAdListener(new AdListener() {
+            @Override
+            public void onAdLoaded() {
+                AdView loaded = bannerView;
+                if (loaded == null) return;
+                loaded.post(() -> {
+                    if (bannerView == loaded) emitBanner("loaded", placement,
+                            Math.max(loaded.getHeight(), loaded.getMeasuredHeight()), null);
+                });
+            }
+
+            @Override
+            public void onAdFailedToLoad(LoadAdError error) {
+                emitBanner("load_error", placement, 0, error.getMessage());
+            }
+
+            @Override
+            public void onAdClicked() {
+                if (bannerView != null) emitBanner("clicked", placement, bannerView.getHeight(), null);
+            }
+
+            @Override
+            public void onAdOpened() {
+                // Unified vocabulary: opening the overlay is the banner being
+                // "shown". `onAdClosed` intentionally emits nothing - LevelPlay
+                // has no matching callback, so a `closed` event would be
+                // provider-specific.
+                if (bannerView != null) emitBanner("shown", placement, bannerView.getHeight(), null);
+            }
+        });
+        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+        bannerView.setLayoutParams(params);
+        bannerView.setVisibility(View.GONE);
+        bannerContainer.addView(bannerView);
+        bannerView.loadAd(new AdRequest.Builder().build());
+    }
+
+    @Override
+    public void showBanner(String placement) {
+        // Placement is bound at load time; show is a no-op for other units.
+        if (bannerView != null && placement.equals(bannerPlacement)) {
+            bannerView.setVisibility(View.VISIBLE);
+            bannerView.resume();
+            emitBanner("shown", placement, bannerView.getHeight(), null);
+        }
+    }
+
+    @Override
+    public void hideBanner() {
+        if (bannerView != null) {
+            bannerView.setVisibility(View.GONE);
+            emitBanner("hidden", bannerPlacement, 0, null);
+        }
+    }
+
+    @Override
+    public void destroyBanner() {
+        String placement = bannerPlacement;
+        destroyBannerInternal();
+        if (placement != null) {
+            emitBanner("destroyed", placement, 0, null);
+        }
+    }
+
+    private void destroyBannerInternal() {
+        if (bannerView != null) {
+            bannerView.destroy();
+            bannerView = null;
+        }
+        if (bannerContainer != null) {
+            ViewGroup decor = (ViewGroup) activity.getWindow().getDecorView();
+            decor.removeView(bannerContainer);
+            bannerContainer = null;
+        }
+        bannerPlacement = null;
+    }
+
+    private static void emitBanner(String event, String placement, int heightPx, String detail) {
+        try {
+            JSONObject json = new JSONObject()
+                    .put("event", event)
+                    .put("placement", placement == null ? "" : placement)
+                    .put("height_px", heightPx);
+            if (detail != null) {
+                json.put("detail", detail);
+            }
+            EngineShim.emitEvent(EventIds.BANNER_EVENT, json.toString());
+        } catch (JSONException ignored) {
+            // Never let a logging failure kill the SDK callback thread.
+        }
+    }
+
+    private FullScreenContentCallback contentCallback(String kind, String placement) {
+        return new FullScreenContentCallback() {
+            @Override
+            public void onAdShowedFullScreenContent() {
+                emit("shown", kind, placement, null);
+            }
+
+            @Override
+            public void onAdDismissedFullScreenContent() {
+                emit("dismissed", kind, placement, null);
+                if ("interstitial".equals(kind)) {
+                    interstitial = null;
+                } else {
+                    rewarded = null;
+                }
+            }
+
+            @Override
+            public void onAdFailedToShowFullScreenContent(com.google.android.gms.ads.AdError error) {
+                if ("interstitial".equals(kind)) {
+                    interstitial = null;
+                } else {
+                    rewarded = null;
+                }
+                emit("show_error", kind, placement, error.getMessage());
+            }
+        };
+    }
+
+    private static void emit(String event, String kind, String placement, String detail) {
+        try {
+            JSONObject json = new JSONObject()
+                    .put("event", event)
+                    .put("kind", kind)
+                    .put("placement", placement);
+            if (detail != null) {
+                json.put("detail", detail);
+            }
+            EngineShim.emitEvent(EventIds.AD_EVENT, json.toString());
+        } catch (JSONException ignored) {
+            // Never let a logging failure kill the SDK callback thread.
+        }
+    }
+
+    /**
+     * Rewarded callbacks carry explicit {@code reward_type}/{@code amount}
+     * fields; {@code detail} stays for readers of the pre-M8.6 wire shape.
+     */
+    private static void emitReward(String placement, String rewardType, int amount) {
+        try {
+            JSONObject json = new JSONObject()
+                    .put("event", "rewarded")
+                    .put("kind", "rewarded")
+                    .put("placement", placement)
+                    .put("reward_type", rewardType == null ? "" : rewardType)
+                    .put("amount", amount);
+            json.put("detail", (rewardType == null ? "" : rewardType) + " x" + amount);
+            EngineShim.emitEvent(EventIds.AD_EVENT, json.toString());
+        } catch (JSONException ignored) {
+            // Never let a logging failure kill the SDK callback thread.
+        }
+    }
+}

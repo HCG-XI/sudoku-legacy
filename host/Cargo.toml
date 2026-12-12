@@ -1,0 +1,12 @@
+[package]
+name = "sudoku-legacy-host"
+version = "0.1.0"
+edition = "2024"
+
+[[bin]]
+name = "sudoku-legacy"
+path = "src/main.rs"
+
+[dependencies]
+sudoku-legacy-core = { path = "../core" }
+mp_runner = { path = "/home/hcg-xii/Projects/MindPalace-The-Open-Game-Engine/crates/mp_runner" }

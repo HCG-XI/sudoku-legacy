@@ -4,11 +4,11 @@
 
 | Field | Value |
 | ----- | ----- |
-| **Current Phase & Task** | Phase 0 — Task 0.1 (Environment & MindPalace Setup on Nobara Linux) |
-| **Status** | `IDLE` |
-| **Last Active Agent** | None |
-| **Last Verified Command** | None |
-| **Exact Next Action** | Verify Rust (`1.96+`) & Android SDK/NDK on Nobara Linux, clone MindPalace into `../MindPalace-The-Open-Game-Engine`, install `mp_cli` (or record exact CLI command), run `mp doctor`, and inspect engine docs/examples. |
+| **Current Phase & Task** | Phase 1 — Core Sudoku Logic & 300-Puzzle Dataset |
+| **Status** | `READY` (Phase 0 complete; awaiting human approval for Phase 1) |
+| **Last Active Agent** | Antigravity |
+| **Last Verified Command** | `ANDROID_NDK_HOME=/home/hcg-xii/Android/Sdk/ndk/28.2.13676358 PATH="/home/hcg-xii/.cargo/bin:$PATH" /home/hcg-xii/.cargo/bin/mp doctor` (`ok`), `cargo check --workspace` (`0`), `cargo tree -i mp_render_3d` (absent), `/home/hcg-xii/.cargo/bin/mp validate . --json` (`ok: true`), `/home/hcg-xii/.cargo/bin/mp snap --scene scenes/main.scene.json` (`ok: true`), `/home/hcg-xii/.cargo/bin/mp preview .` (Wayland window launched cleanly) |
+| **Exact Next Action** | Start Phase 1: implement zero-alloc `6x6`/`9x9` board, `Notes` bitmask, fixed `Undo` ring buffer, manual `Check`, 300-puzzle `assets/puzzles/pack_v1.bin` + loader (adapted to `core/src/` workspace crate from `mp new --template rust`), unit tests, and run `cargo test` + `cargo clippy --all-targets -- -D warnings`. Note: `rustup` Android targets (`aarch64-linux-android`, `x86_64-linux-android`) + `cargo-ndk` will be needed before Phase 6 Android builds. |
 
 ## 2. Multi-Agent Rules & Handoff Protocol
 
@@ -66,11 +66,11 @@ sudoku_legacy/
 
 ### Phase 0: Environment & MindPalace Setup (Nobara Linux)
 
-- [ ] Verify Rust (`1.96+`), `cargo`, `adb`, and Android SDK/NDK (API level + 16 KB alignment tools) on Nobara Linux.
-- [ ] Clone `https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine` into a **sibling directory** (`../MindPalace-The-Open-Game-Engine`) — **NOT** inside `sudoku_legacy/`.
-- [ ] Inspect `../MindPalace-The-Open-Game-Engine/docs/GETTING_STARTED.md`, `AI_AGENT_WORKFLOW.md`, `GAME_DEV_GUIDE.md`, `CLI_REFERENCE.md`, `ARCHITECTURE.md`, `ANDROID_AND_MONETIZATION.md`, and `examples/m2_arcade` **before** building or writing any code.
-- [ ] Build the engine CLI from source (no prebuilt binaries): install `mp_cli` in release mode (`cargo install --path` using the exact crate path from `GETTING_STARTED.md`, or `cargo build --release -p mp_cli` and record the exact CLI command in the Live Handoff Board), then run `mp doctor`.
-- [ ] Scaffold `sudoku_legacy` using `mp new --template rust` (or the exact workflow in `GAME_DEV_GUIDE.md`), configured for 2D-only rendering (`mp_render_2d`, 0 KB 3D) and linked to the local MindPalace crates.
+- [x] Verify Rust (`1.96+`), `cargo`, `adb`, and Android SDK/NDK (API level + 16 KB alignment tools) on Nobara Linux.
+- [x] Clone `https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine` into a **sibling directory** (`../MindPalace-The-Open-Game-Engine`) — **NOT** inside `sudoku_legacy/`.
+- [x] Inspect `../MindPalace-The-Open-Game-Engine/docs/GETTING_STARTED.md`, `AI_AGENT_WORKFLOW.md`, `GAME_DEV_GUIDE.md`, `CLI_REFERENCE.md`, `ARCHITECTURE.md`, `ANDROID_AND_MONETIZATION.md`, and `examples/m2_arcade` **before** building or writing any code.
+- [x] Build the engine CLI from source (no prebuilt binaries): install `mp_cli` in release mode (`cargo install --path` using the exact crate path from `GETTING_STARTED.md`, or `cargo build --release -p mp_cli` and record the exact CLI command in the Live Handoff Board), then run `mp doctor`.
+- [x] Scaffold `sudoku_legacy` using `mp new --template rust` (or the exact workflow in `GAME_DEV_GUIDE.md`), configured for 2D-only rendering (`mp_render_2d`, 0 KB 3D) and linked to the local MindPalace crates.
 - **Verification Gate:**
   - Commands: `cargo check`, `mp validate .`, and `mp preview .`
   - Pass Criteria: `mp doctor` passes, `mp` CLI built from source works cleanly from `sudoku_legacy/`, blank 2D window renders in desktop preview, exit code `0`.
@@ -137,3 +137,4 @@ sudoku_legacy/
 
 | Session | Agent | Phase/Task | Files Touched | Verification | Notes/Blockers |
 | ----- | ----- | ----- | ----- | ----- | ----- |
+| 1 | Antigravity | Phase 0 — Environment & MindPalace Setup | `PLAN.md`, `Cargo.toml`, `Cargo.lock`, `core/`, `host/`, `src/lib.rs`, `mindpalace.toml`, `mp_host.json`, `scenes/main.scene.json`, `schemas/scene.schema.json`, `android/`, `.cargo/config.toml`, `AGENTS.md`, `.agents/`, `.gitignore` | `mp doctor` (ok, NVIDIA RTX 3050 Vulkan), `cargo check --workspace` (exit 0), `cargo tree -i mp_render_3d` (excluded), `mp validate . --json` (ok), `mp snap` (ok, 569368 non-bg px), `mp preview .` (launched cleanly) | Installed `alsa-lib-devel`, `rust 1.100.0`, `cargo 1.100.0`, `clippy 0.1.100`, `rustfmt 1.11.0` via dnf; built `mp_cli` from source (`/home/hcg-xii/.cargo/bin/mp`). `rustup` Android targets + `cargo-ndk` deferred until Phase 6 Android build. |

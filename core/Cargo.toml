@@ -1,0 +1,7 @@
+[package]
+name = "sudoku-legacy-core"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+mp_runtime = { path = "/home/hcg-xii/Projects/MindPalace-The-Open-Game-Engine/crates/mp_runtime" }

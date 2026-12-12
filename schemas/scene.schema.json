@@ -1,0 +1,1500 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "Camera2D": {
+      "additionalProperties": false,
+      "description": "Optional camera. `x`/`y` are the world point shown at screen centre.",
+      "properties": {
+        "x": {
+          "default": 0.0,
+          "format": "float",
+          "type": "number"
+        },
+        "y": {
+          "default": 0.0,
+          "format": "float",
+          "type": "number"
+        },
+        "zoom": {
+          "default": 1.0,
+          "format": "float",
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
+    "Canvas": {
+      "additionalProperties": false,
+      "description": "Logical canvas size in pixels. Rendering stretches this to the target surface; a phone-sized canvas keeps authored coordinates meaningful.",
+      "properties": {
+        "background": {
+          "default": [
+            0.029999999329447746,
+            0.029999999329447746,
+            0.05000000074505806,
+            1.0
+          ],
+          "description": "sRGB background colour.",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": "array"
+        },
+        "height": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "width": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "height",
+        "width"
+      ],
+      "type": "object"
+    },
+    "Collider2d": {
+      "additionalProperties": false,
+      "description": "A 2D collider attached to an entity.",
+      "properties": {
+        "is_trigger": {
+          "default": false,
+          "description": "Overlap reported without a physical response.",
+          "type": "boolean"
+        },
+        "layer": {
+          "default": 1,
+          "description": "Layer bit of this collider (default `1`).",
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "mask": {
+          "default": 4294967295,
+          "description": "Layers this collider interacts with (default every layer).",
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "offset": {
+          "default": [
+            0.0,
+            0.0
+          ],
+          "description": "Local offset from the entity origin, before the transform scale.",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "shape": {
+          "$ref": "#/definitions/ColliderShape2d"
+        }
+      },
+      "required": [
+        "shape"
+      ],
+      "type": "object"
+    },
+    "ColliderShape2d": {
+      "description": "Shape of a [`Collider2d`], in local pixels.\n\nThe runtime keeps every broadphase bound axis-aligned, so a rotated `Aabb` is treated as its enclosing axis-aligned box.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "Box described by half extents, so `[8.0, 8.0]` is 16x16 pixels.",
+          "properties": {
+            "Aabb": {
+              "additionalProperties": false,
+              "properties": {
+                "half_extents": {
+                  "items": {
+                    "format": "float",
+                    "type": "number"
+                  },
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "type": "array"
+                }
+              },
+              "required": [
+                "half_extents"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "Aabb"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Circle of this radius in pixels.",
+          "properties": {
+            "Circle": {
+              "additionalProperties": false,
+              "properties": {
+                "radius": {
+                  "format": "float",
+                  "type": "number"
+                }
+              },
+              "required": [
+                "radius"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "Circle"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Components": {
+      "additionalProperties": false,
+      "description": "The registered component set for scene v1.",
+      "properties": {
+        "Camera2D": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Camera2D"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "Collider2d": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Collider2d"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "NineSlice": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/NineSlice"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "Parent": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Parent"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ShapeSdf": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ShapeSdf"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "SpriteRenderer": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SpriteRenderer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "TextMsdf": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/TextMsdf"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "Transform": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Transform"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "EasingName": {
+      "description": "Easing curve names, matching [`mp_core::Easing`].",
+      "enum": [
+        "linear",
+        "ease_in_quad",
+        "ease_out_quad",
+        "ease_in_out_quad",
+        "ease_out_cubic",
+        "ease_out_back"
+      ],
+      "type": "string"
+    },
+    "EmitterDef": {
+      "additionalProperties": false,
+      "description": "One particle emitter, attached to an entity's position.",
+      "properties": {
+        "burst": {
+          "default": 0,
+          "description": "Burst size emitted once when the scene loads.",
+          "format": "uint16",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "end_color": {
+          "default": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": "array"
+        },
+        "end_size": {
+          "default": 0.0,
+          "format": "float",
+          "type": "number"
+        },
+        "entity": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "gravity": {
+          "default": [
+            0.0,
+            0.0
+          ],
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "lifetime": {
+          "default": 1.0,
+          "format": "float",
+          "type": "number"
+        },
+        "rate": {
+          "default": 0.0,
+          "description": "Particles per second; `0.0` means bursts only.",
+          "format": "float",
+          "type": "number"
+        },
+        "speed": {
+          "default": [
+            40.0,
+            120.0
+          ],
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "start_color": {
+          "default": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": "array"
+        },
+        "start_size": {
+          "default": 24.0,
+          "format": "float",
+          "type": "number"
+        }
+      },
+      "required": [
+        "entity"
+      ],
+      "type": "object"
+    },
+    "EntityDef": {
+      "additionalProperties": false,
+      "description": "One authored entity.",
+      "properties": {
+        "components": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Components"
+            }
+          ],
+          "default": {}
+        },
+        "id": {
+          "default": null,
+          "description": "Optional stable id. Missing ids are assigned deterministically in array order, skipping any explicitly used ids.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "name": {
+          "default": null,
+          "description": "Human/debug name. Also used by snapshot output.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "FlipbookDef": {
+      "additionalProperties": false,
+      "description": "One atlas flipbook animation attached to an entity.",
+      "properties": {
+        "atlas": {
+          "description": "`.atlas.json` reference (same form as `SpriteRenderer.atlas`).",
+          "type": "string"
+        },
+        "entity": {
+          "description": "Stable id of the animated entity.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "fps": {
+          "default": 12.0,
+          "format": "float",
+          "type": "number"
+        },
+        "frames": {
+          "description": "Atlas frame names in playback order.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "looping": {
+          "default": false,
+          "type": "boolean"
+        },
+        "z_layer": {
+          "default": 0.0,
+          "format": "float",
+          "type": "number"
+        }
+      },
+      "required": [
+        "atlas",
+        "entity",
+        "frames"
+      ],
+      "type": "object"
+    },
+    "NineSlice": {
+      "additionalProperties": false,
+      "description": "A nine-slice frame from a baked atlas.",
+      "properties": {
+        "atlas": {
+          "type": "string"
+        },
+        "border": {
+          "description": "Source border sizes `[left, top, right, bottom]` in atlas pixels.",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": "array"
+        },
+        "color": {
+          "default": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": "array"
+        },
+        "frame": {
+          "type": "string"
+        },
+        "z_layer": {
+          "default": 0.0,
+          "format": "float",
+          "type": "number"
+        }
+      },
+      "required": [
+        "atlas",
+        "border",
+        "frame"
+      ],
+      "type": "object"
+    },
+    "Parent": {
+      "additionalProperties": false,
+      "properties": {
+        "entity": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "entity"
+      ],
+      "type": "object"
+    },
+    "ShapeKind": {
+      "enum": [
+        "rounded_rect",
+        "circle"
+      ],
+      "type": "string"
+    },
+    "ShapeSdf": {
+      "additionalProperties": false,
+      "description": "A signed-distance-field shape drawn by the `mp_render` SDF pass.",
+      "properties": {
+        "border": {
+          "default": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "description": "sRGB border colour.",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": "array"
+        },
+        "border_width": {
+          "default": 0.0,
+          "description": "Border thickness in pixels. `0` disables the border.",
+          "format": "float",
+          "type": "number"
+        },
+        "corner_radius": {
+          "default": 0.0,
+          "description": "Corner radius in pixels. Circles use `min(size) / 2` regardless.",
+          "format": "float",
+          "type": "number"
+        },
+        "fill": {
+          "default": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "description": "sRGB fill colour.",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": "array"
+        },
+        "shadow_feather": {
+          "description": "Soft-shadow feather in pixels. `0` (with `shadow_strength`) disables.",
+          "format": "float",
+          "type": "number"
+        },
+        "shadow_offset": {
+          "description": "Shadow offset in canvas pixels; tinted by `border` colour.",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "shadow_strength": {
+          "description": "Shadow strength `0..=1` (alpha multiplier). `0` disables the shadow.",
+          "format": "float",
+          "type": "number"
+        },
+        "shape": {
+          "$ref": "#/definitions/ShapeKind"
+        },
+        "size": {
+          "description": "Width and height in canvas pixels.",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        }
+      },
+      "required": [
+        "shape",
+        "size"
+      ],
+      "type": "object"
+    },
+    "SpriteRenderer": {
+      "additionalProperties": false,
+      "description": "A textured sprite drawn from a baked atlas.\n\n`atlas` is the `.atlas.json` path relative to the scene file (or to the project's `assets/` directory); `frame` names a rectangle inside it. The runtime only reads raw `.rgba` bytes, so authoring tools must run `mp bake atlas` first.",
+      "properties": {
+        "atlas": {
+          "type": "string"
+        },
+        "color": {
+          "default": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "description": "sRGB tint multiplied with the sampled texel.",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": "array"
+        },
+        "frame": {
+          "type": "string"
+        },
+        "z_layer": {
+          "default": 0.0,
+          "description": "Draw order; lower layers are drawn first.",
+          "format": "float",
+          "type": "number"
+        }
+      },
+      "required": [
+        "atlas",
+        "frame"
+      ],
+      "type": "object"
+    },
+    "StackDirection": {
+      "enum": [
+        "column",
+        "row"
+      ],
+      "type": "string"
+    },
+    "TextAlign": {
+      "description": "Horizontal alignment applied to every laid-out line of MSDF text.",
+      "enum": [
+        "left",
+        "center",
+        "right"
+      ],
+      "type": "string"
+    },
+    "TextMsdf": {
+      "additionalProperties": false,
+      "description": "MSDF text drawn with a baked font.",
+      "properties": {
+        "align": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/TextAlign"
+            }
+          ],
+          "default": "left",
+          "description": "Horizontal alignment of each line around the entity origin."
+        },
+        "color": {
+          "default": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": "array"
+        },
+        "font": {
+          "description": "`.msdf.json` path relative to the scene file (or project `assets/`).",
+          "type": "string"
+        },
+        "max_width": {
+          "default": null,
+          "description": "Optional wrap width in canvas pixels.",
+          "format": "float",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "size": {
+          "default": 48.0,
+          "description": "Rendered em size in canvas pixels.",
+          "format": "float",
+          "type": "number"
+        },
+        "text": {
+          "type": "string"
+        },
+        "z_layer": {
+          "default": 0.0,
+          "format": "float",
+          "type": "number"
+        }
+      },
+      "required": [
+        "font",
+        "text"
+      ],
+      "type": "object"
+    },
+    "Transform": {
+      "additionalProperties": false,
+      "description": "2D transform in canvas pixels, counter-clockwise rotation in radians.",
+      "properties": {
+        "rot": {
+          "default": 0.0,
+          "format": "float",
+          "type": "number"
+        },
+        "scale_x": {
+          "default": 1.0,
+          "format": "float",
+          "type": "number"
+        },
+        "scale_y": {
+          "default": 1.0,
+          "format": "float",
+          "type": "number"
+        },
+        "x": {
+          "default": 0.0,
+          "format": "float",
+          "type": "number"
+        },
+        "y": {
+          "default": 0.0,
+          "format": "float",
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
+    "TransitionDef": {
+      "additionalProperties": false,
+      "description": "One scene transition.",
+      "properties": {
+        "in_seconds": {
+          "default": 0.5,
+          "format": "float",
+          "type": "number"
+        },
+        "kind": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/TransitionKindName"
+            }
+          ],
+          "default": "fade"
+        },
+        "out_seconds": {
+          "default": 0.5,
+          "format": "float",
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
+    "TransitionKindName": {
+      "description": "Transition style names, matching [`mp_runtime::transition::TransitionKind`].",
+      "enum": [
+        "fade",
+        "slide_left",
+        "slide_right",
+        "slide_up",
+        "slide_down"
+      ],
+      "type": "string"
+    },
+    "TweenDef": {
+      "additionalProperties": false,
+      "description": "One tween.",
+      "properties": {
+        "easing": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/EasingName"
+            }
+          ],
+          "default": "linear"
+        },
+        "entity": {
+          "description": "Stable id of the target entity.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "from": {
+          "default": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": "array"
+        },
+        "property": {
+          "$ref": "#/definitions/TweenPropertyName"
+        },
+        "seconds": {
+          "default": 0.5,
+          "format": "float",
+          "type": "number"
+        },
+        "to": {
+          "default": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": "array"
+        }
+      },
+      "required": [
+        "entity",
+        "property"
+      ],
+      "type": "object"
+    },
+    "TweenPropertyName": {
+      "description": "Property a [`TweenDef`] drives.",
+      "enum": [
+        "position",
+        "scale",
+        "rotation",
+        "color",
+        "alpha"
+      ],
+      "type": "string"
+    },
+    "UiDoc": {
+      "additionalProperties": false,
+      "description": "Root of an authored screen.",
+      "properties": {
+        "root": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/WidgetDef"
+            }
+          ],
+          "default": {
+            "children": [],
+            "direction": "column",
+            "gap": 0.0,
+            "grow": 0.0,
+            "height": null,
+            "padding": [
+              0.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            "type": "stack",
+            "width": null
+          }
+        },
+        "theme": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/UiThemeDef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Optional theme overrides; absent fields keep the dark defaults, so `{}` (or omitting `theme`) renders the polished stock look."
+        }
+      },
+      "type": "object"
+    },
+    "UiThemeDef": {
+      "additionalProperties": false,
+      "description": "Sparse theme overrides for an authored screen. Every field is optional and omitted when unset (Invariant #6: minimal JSON, smart defaults).",
+      "properties": {
+        "accent": {
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "bg": {
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "border": {
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "border_width": {
+          "format": "float",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "corner_radius": {
+          "format": "float",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "font_scale": {
+          "format": "float",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "font_size": {
+          "format": "float",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "scrim": {
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "shadow_feather": {
+          "format": "float",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "spacing": {
+          "format": "float",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "surface": {
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "surface_disabled": {
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "surface_pressed": {
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "text": {
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "text_disabled": {
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "WidgetDef": {
+      "description": "One widget.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "Flex container.",
+          "properties": {
+            "children": {
+              "default": [],
+              "items": {
+                "$ref": "#/definitions/WidgetDef"
+              },
+              "type": "array"
+            },
+            "direction": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/StackDirection"
+                }
+              ],
+              "default": "column"
+            },
+            "gap": {
+              "default": 0.0,
+              "format": "float",
+              "type": "number"
+            },
+            "grow": {
+              "default": 0.0,
+              "format": "float",
+              "type": "number"
+            },
+            "height": {
+              "default": null,
+              "format": "float",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "padding": {
+              "default": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "items": {
+                "format": "float",
+                "type": "number"
+              },
+              "maxItems": 4,
+              "minItems": 4,
+              "type": "array"
+            },
+            "type": {
+              "enum": [
+                "stack"
+              ],
+              "type": "string"
+            },
+            "width": {
+              "default": null,
+              "format": "float",
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "height": {
+              "default": null,
+              "format": "float",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "size": {
+              "default": 24.0,
+              "format": "float",
+              "type": "number"
+            },
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "text"
+              ],
+              "type": "string"
+            },
+            "width": {
+              "default": null,
+              "format": "float",
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "text",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "disabled": {
+              "default": false,
+              "type": "boolean"
+            },
+            "height": {
+              "default": 96.0,
+              "format": "float",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "label": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "button"
+              ],
+              "type": "string"
+            },
+            "width": {
+              "default": null,
+              "format": "float",
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "label",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "height": {
+              "default": 96.0,
+              "format": "float",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "label": {
+              "type": "string"
+            },
+            "on": {
+              "default": false,
+              "type": "boolean"
+            },
+            "type": {
+              "enum": [
+                "toggle"
+              ],
+              "type": "string"
+            },
+            "width": {
+              "default": null,
+              "format": "float",
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "label",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "height": {
+              "default": 96.0,
+              "format": "float",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "max": {
+              "default": 1.0,
+              "format": "float",
+              "type": "number"
+            },
+            "min": {
+              "default": 0.0,
+              "format": "float",
+              "type": "number"
+            },
+            "type": {
+              "enum": [
+                "slider"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "default": 0.0,
+              "format": "float",
+              "type": "number"
+            },
+            "width": {
+              "default": null,
+              "format": "float",
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Clipped, scrollable container.",
+          "properties": {
+            "children": {
+              "default": [],
+              "items": {
+                "$ref": "#/definitions/WidgetDef"
+              },
+              "type": "array"
+            },
+            "height": {
+              "default": null,
+              "format": "float",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "max_offset": {
+              "default": 0.0,
+              "format": "float",
+              "type": "number"
+            },
+            "type": {
+              "enum": [
+                "scroll"
+              ],
+              "type": "string"
+            },
+            "width": {
+              "default": null,
+              "format": "float",
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A sprite drawn from a baked atlas frame.",
+          "properties": {
+            "atlas": {
+              "description": "Atlas reference (the scene `atlas` component value). Omit to use the first atlas that contains `sprite`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "height": {
+              "description": "Destination height; omitted uses the frame's source height.",
+              "format": "float",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "sprite": {
+              "description": "Frame name inside the atlas.",
+              "type": "string"
+            },
+            "tint": {
+              "description": "Straight-alpha tint multiplied with the sprite (defaults to white).",
+              "items": {
+                "format": "float",
+                "type": "number"
+              },
+              "maxItems": 4,
+              "minItems": 4,
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "type": {
+              "enum": [
+                "image"
+              ],
+              "type": "string"
+            },
+            "width": {
+              "description": "Destination width; omitted uses the frame's source width.",
+              "format": "float",
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "sprite",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Full-screen modal group. The back button closes it.",
+          "properties": {
+            "children": {
+              "default": [],
+              "items": {
+                "$ref": "#/definitions/WidgetDef"
+              },
+              "type": "array"
+            },
+            "open": {
+              "default": false,
+              "type": "boolean"
+            },
+            "type": {
+              "enum": [
+                "modal"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    }
+  },
+  "description": "Root of a `.scene.json` file.",
+  "properties": {
+    "canvas": {
+      "$ref": "#/definitions/Canvas"
+    },
+    "demo_motion": {
+      "default": false,
+      "description": "Built-in deterministic motion, useful for smoke tests and demos.",
+      "type": "boolean"
+    },
+    "flipbooks": {
+      "description": "Atlas flipbook animations attached to entities. Omitted from serialised scenes when empty (Invariant #6).",
+      "items": {
+        "$ref": "#/definitions/FlipbookDef"
+      },
+      "type": "array"
+    },
+    "name": {
+      "type": "string"
+    },
+    "particle_emitters": {
+      "default": [],
+      "description": "Particle emitters attached to entities.",
+      "items": {
+        "$ref": "#/definitions/EmitterDef"
+      },
+      "type": "array"
+    },
+    "root_entities": {
+      "default": [],
+      "items": {
+        "$ref": "#/definitions/EntityDef"
+      },
+      "type": "array"
+    },
+    "transitions": {
+      "default": [],
+      "description": "Scene fade or slide transitions.",
+      "items": {
+        "$ref": "#/definitions/TransitionDef"
+      },
+      "type": "array"
+    },
+    "tweens": {
+      "default": [],
+      "description": "Tweens started when the scene loads.",
+      "items": {
+        "$ref": "#/definitions/TweenDef"
+      },
+      "type": "array"
+    },
+    "ui": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/UiDoc"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Authored screen tree, drawn and driven by the runtime."
+    },
+    "version": {
+      "default": 1,
+      "description": "Format version. M1 understands only `1`.",
+      "format": "uint32",
+      "minimum": 0.0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "canvas",
+    "name"
+  ],
+  "title": "Scene",
+  "type": "object"
+}

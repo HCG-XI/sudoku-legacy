@@ -1,0 +1,25 @@
+package com.mindpalace.sudoku_legacy;
+
+/**
+ * Advertisement adapter contract. Implemented only by feature source sets
+ * (`AdMobAdapter` or `LevelPlayAdapter`); the base build has no
+ * implementation and {@link EngineShim} never references an SDK class.
+ */
+public interface AdBridge {
+    void loadInterstitial(String placement);
+
+    void showInterstitial(String placement);
+
+    void loadRewarded(String placement);
+
+    void showRewarded(String placement);
+
+    /** Banner lifecycle (default no-ops; adapters override in C3). */
+    default void loadBanner(String placement) { }
+
+    default void showBanner(String placement) { }
+
+    default void hideBanner() { }
+
+    default void destroyBanner() { }
+}

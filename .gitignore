@@ -1,0 +1,11 @@
+# Build output
+target/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+
+# Signing material: keep the key and its passwords out of git
+android/keystore.properties
+*.jks
+*.keystore
