@@ -4,11 +4,11 @@
 
 | Field | Value |
 | ----- | ----- |
-| **Current Phase & Task** | Phase 1 — Core Sudoku Logic & 300-Puzzle Dataset |
-| **Status** | `READY` (Phase 0 complete; awaiting human approval for Phase 1) |
+| **Current Phase & Task** | Phase 2 — 2D Grid Rendering, Touch Input & Gameplay Controls |
+| **Status** | `READY` (Phase 1 complete; awaiting human approval for Phase 2) |
 | **Last Active Agent** | Antigravity |
-| **Last Verified Command** | `ANDROID_NDK_HOME=/home/hcg-xii/Android/Sdk/ndk/28.2.13676358 PATH="/home/hcg-xii/.cargo/bin:$PATH" /home/hcg-xii/.cargo/bin/mp doctor` (`ok`), `cargo check --workspace` (`0`), `cargo tree -i mp_render_3d` (absent), `/home/hcg-xii/.cargo/bin/mp validate . --json` (`ok: true`), `/home/hcg-xii/.cargo/bin/mp snap --scene scenes/main.scene.json` (`ok: true`), `/home/hcg-xii/.cargo/bin/mp preview .` (Wayland window launched cleanly) |
-| **Exact Next Action** | Start Phase 1: implement zero-alloc `6x6`/`9x9` board, `Notes` bitmask, fixed `Undo` ring buffer, manual `Check`, 300-puzzle `assets/puzzles/pack_v1.bin` + loader (adapted to `core/src/` workspace crate from `mp new --template rust`), unit tests, and run `cargo test` + `cargo clippy --all-targets -- -D warnings`. Note: `rustup` Android targets (`aarch64-linux-android`, `x86_64-linux-android`) + `cargo-ndk` will be needed before Phase 6 Android builds. |
+| **Last Verified Command** | `cargo fmt --all` (`0`), `cargo test --workspace` (`7` unit + `1` zero_allocation integration = `8 passed, 0 failed`; 300/300 unique solutions verified), `cargo clippy --workspace --all-targets -- -D warnings` (`0` warnings), `/home/hcg-xii/.cargo/bin/mp validate . --json` (`ok: true`) |
+| **Exact Next Action** | Start Phase 2: implement 2D grid renderer (thick 2x3 / 3x3 dividers, 5 distinct cell states, MSDF/pixel digits, mini-grid notes) in `core/src/ui/grid_view.rs`, wire touch hit-testing for grid cells, Action Bar (`Check`, `MM:SS` Timer, `Back`), mini toolbar (`Undo`, `Erase`, `Notes`), and dynamic numpad (`1–6` / `1–9`) in `core/src/ui/screens.rs`, plus error flash and valid-incomplete toast; verify with `mp validate .`, `mp preview .`, and `mp snap`. |
 
 ## 2. Multi-Agent Rules & Handoff Protocol
 
@@ -93,10 +93,10 @@ sudoku_legacy/
 
 ### Phase 1: Core Sudoku Logic & 300-Puzzle Dataset
 
-- [ ] Implement fixed-size, zero-allocation board representation (`6x6` and `9x9`), `Notes` (`u16` bitmask), and fixed-capacity `Undo` ring buffer in `core/src/game/board.rs` and `core/src/game/rules.rs`.
-- [ ] Implement manual `Check` logic (flags wrong user cells without revealing answers, increments `check_count`, detects win) in `core/src/game/rules.rs`.
-- [ ] Generate/package 300 verified unique-solution puzzles (100 Easy 6x6, 100 Normal 9x9, 100 Hard 9x9) into `assets/puzzles/pack_v1.bin` and implement loader in `core/src/game/dataset.rs`.
-- [ ] Add unit tests verifying all 300 puzzles have exactly 1 unique solution and zero-allocation hot-path operations.
+- [x] Implement fixed-size, zero-allocation board representation (`6x6` and `9x9`), `Notes` (`u16` bitmask), and fixed-capacity `Undo` ring buffer in `core/src/game/board.rs` and `core/src/game/rules.rs`.
+- [x] Implement manual `Check` logic (flags wrong user cells without revealing answers, increments `check_count`, detects win) in `core/src/game/rules.rs`.
+- [x] Generate/package 300 verified unique-solution puzzles (100 Easy 6x6, 100 Normal 9x9, 100 Hard 9x9) into `assets/puzzles/pack_v1.bin` and implement loader in `core/src/game/dataset.rs`.
+- [x] Add unit tests verifying all 300 puzzles have exactly 1 unique solution and zero-allocation hot-path operations.
 - **Verification Gate:**
   - Commands: `cargo test` and `cargo clippy --all-targets -- -D warnings`
   - Pass Criteria: All unit tests pass (300/300 unique solutions verified), 0 clippy warnings.
@@ -155,3 +155,4 @@ sudoku_legacy/
 | ----- | ----- | ----- | ----- | ----- | ----- |
 | 1 | Antigravity | Phase 0 — Environment & MindPalace Setup | `PLAN.md`, `Cargo.toml`, `Cargo.lock`, `core/`, `host/`, `src/lib.rs`, `mindpalace.toml`, `mp_host.json`, `scenes/main.scene.json`, `schemas/scene.schema.json`, `android/`, `.cargo/config.toml`, `AGENTS.md`, `.agents/`, `.gitignore` | `mp doctor` (ok, NVIDIA RTX 3050 Vulkan), `cargo check --workspace` (exit 0), `cargo tree -i mp_render_3d` (excluded), `mp validate . --json` (ok), `mp snap` (ok, 569368 non-bg px), `mp preview .` (launched cleanly) | Installed `alsa-lib-devel`, `rust 1.100.0`, `cargo 1.100.0`, `clippy 0.1.100`, `rustfmt 1.11.0` via dnf; built `mp_cli` from source (`/home/hcg-xii/.cargo/bin/mp`). `rustup` Android targets + `cargo-ndk` deferred until Phase 6 Android build. |
 | 2 | Antigravity | Pre-Phase 1 Housekeeping | `ENGINE_FEEDBACK.md`, `.agents/skills/mindpalace/SKILL.md`, `PLAN.md` | `git status` clean after commit | Created `ENGINE_FEEDBACK.md` with 3 Phase 0 entries; fixed `SKILL.md` YAML frontmatter locally; aligned `PLAN.md` file tree & phase paths to `core/`, `host/`, `src/lib.rs` and added Engine Feedback rule. |
+| 3 | Antigravity | Phase 1 — Core Sudoku Logic & 300-Puzzle Dataset | `Cargo.toml`, `PLAN.md`, `assets/puzzles/pack_v1.bin`, `core/src/lib.rs`, `core/src/game/{mod.rs,board.rs,rules.rs,dataset.rs,tests.rs}`, `core/examples/gen_pack.rs`, `core/tests/zero_allocation.rs` | `cargo test --workspace` (`8 passed, 0 failed`, 300/300 unique solutions + 0 heap allocs), `cargo clippy --workspace --all-targets -- -D warnings` (`0`), `mp validate . --json` (`ok`) | Moved `mp_player_host` under Android target deps in `Cargo.toml` to fix host unused-dependency clippy failure; generated `pack_v1.bin` (`39,608` B) deterministically via `DeterministicRng` (`112.14ms`). |

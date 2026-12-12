@@ -3,6 +3,8 @@
 //! This crate is an `rlib` so both the Android `cdylib` and the host
 //! binary link the same code without disabling Fat LTO.
 
+pub mod game;
+
 use mp_runtime::prelude::*;
 
 #[derive(Default)]
