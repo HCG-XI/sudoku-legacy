@@ -28,4 +28,5 @@ pub struct VictoryInfo {
     pub milestone_unlocked: Option<u16>,
     pub difficulty_completed: bool,
     pub endless_just_unlocked: bool,
+    pub endless_state_hash: Option<u64>,
 }

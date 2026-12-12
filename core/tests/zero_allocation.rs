@@ -5,8 +5,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use mp_runtime::prelude::*;
 use sudoku_legacy_core::game::{
-    CheckResult, Difficulty, MAX_CELLS, PuzzleSession, count_solutions, generate_complete_grid,
-    is_valid_complete_grid, load_board,
+    CheckResult, Difficulty, EndlessCompletionProof, MAX_CELLS, PuzzleSession,
+    compute_endless_state_hash, count_solutions, endless_seed, generate_complete_grid,
+    generate_endless_board, is_valid_complete_grid, load_board, verify_endless_completion,
 };
 
 static ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
@@ -111,5 +112,28 @@ fn sudoku_hot_path_performs_zero_heap_allocations() {
         before,
         "Sudoku hot-path operations performed {} heap allocation(s)",
         after - before
+    );
+
+    let before_endless = ALLOCATIONS.load(Ordering::Relaxed);
+    for idx in 0..5u32 {
+        let board = generate_endless_board(idx);
+        let seed = endless_seed(idx);
+        let state_hash = compute_endless_state_hash(seed, &board.solution, 1, 95);
+        let proof = EndlessCompletionProof {
+            endless_index: idx as u16,
+            seed,
+            check_count: 1,
+            elapsed_secs: 95,
+            state_hash,
+        };
+        assert!(verify_endless_completion(&proof, &board.solution));
+    }
+
+    let after_endless = ALLOCATIONS.load(Ordering::Relaxed);
+    assert_eq!(
+        after_endless,
+        before_endless,
+        "Endless generation/verification allocated {} time(s)",
+        after_endless - before_endless
     );
 }

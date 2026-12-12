@@ -174,4 +174,65 @@ fn runtime_menu_themes_gameplay_and_autosave_do_not_allocate() {
         after - before
     );
     assert!(!quads.is_empty());
+
+    // Now unlock Endless and enter Endless #1 through the runtime UI, then verify 600 Endless ticks allocate 0 bytes.
+    let dir = app
+        .find_named("director")
+        .and_then(|id| app.entity(id))
+        .unwrap();
+    {
+        let mut state = app
+            .world_mut()
+            .world_mut()
+            .get::<&mut sudoku_legacy_core::ui::GameplayState>(dir)
+            .unwrap();
+        for d in [Difficulty::Easy, Difficulty::Normal, Difficulty::Hard] {
+            for idx in 0..sudoku_legacy_core::game::PUZZLES_PER_DIFFICULTY as u16 {
+                state.save.progress.set_cleared(d, idx);
+            }
+        }
+        state.visual_dirty = true;
+    }
+
+    let before_endless = ALLOCATIONS.load(Ordering::Relaxed);
+    for t in 0..600u64 {
+        match t {
+            5 => tap(
+                &mut app,
+                main_menu_btn_rect(1).cx,
+                main_menu_btn_rect(1).cy,
+                600 + t,
+            ), // Play New
+            10 => tap(&mut app, diff_btn_rect(3).cx, diff_btn_rect(3).cy, 600 + t), // Endless #1
+            20 => tap(&mut app, cell.cx, cell.cy, 600 + t),
+            30 => tap(&mut app, NOTES_RECT.cx, NOTES_RECT.cy, 600 + t),
+            40 => tap(&mut app, n1.cx, n1.cy, 600 + t),
+            50 => tap(&mut app, NOTES_RECT.cx, NOTES_RECT.cy, 600 + t),
+            60 => tap(&mut app, n5.cx, n5.cy, 600 + t),
+            70 => tap(&mut app, CHECK_RECT.cx, CHECK_RECT.cy, 600 + t),
+            120 => tap(&mut app, UNDO_RECT.cx, UNDO_RECT.cy, 600 + t),
+            130 => tap(&mut app, PAUSE_RECT.cx, PAUSE_RECT.cy, 600 + t),
+            140 => tap(
+                &mut app,
+                PAUSE_RESUME_RECT.cx,
+                PAUSE_RESUME_RECT.cy,
+                600 + t,
+            ),
+            150 => {
+                on_focus_lost(&mut app);
+                let _ = take_pending_save(&mut app, &mut save_buf);
+            }
+            _ => {}
+        }
+        app.step();
+        let _ = take_pending_haptics(&mut app, &mut haptic_buf);
+        app.quads_into(&mut quads);
+    }
+    let after_endless = ALLOCATIONS.load(Ordering::Relaxed);
+    assert_eq!(
+        after_endless,
+        before_endless,
+        "Endless runtime gameplay loop allocated {} time(s)",
+        after_endless - before_endless
+    );
 }

@@ -4,7 +4,10 @@ use mp_runtime::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::audio::{self, AudioHapticQueue, HapticCue, SfxCue};
-use crate::game::{CheckResult, Difficulty, PUZZLES_PER_DIFFICULTY, PuzzleSession, load_board};
+use crate::game::{
+    CheckResult, Difficulty, PUZZLES_PER_DIFFICULTY, PuzzleSession, compute_endless_state_hash,
+    endless_seed, generate_endless_board, load_board,
+};
 use crate::state::{SAVE_MAX_BYTES, SaveData, Screen, VictoryInfo};
 use crate::ui::grid_view::{
     AllViewEntities, AppViewState, BACK_RECT, CHECK_RECT, ERASE_RECT, GRID_LEFT, GRID_SIDE,
@@ -136,8 +139,13 @@ impl GameplayState {
     /// Encodes `self.save` into the fixed `pending_save_buf` with zero heap allocations.
     pub fn encode_pending_save(&mut self) {
         if self.screen == Screen::Gameplay && !self.session.board.solved {
+            let endless_seed_val = if self.session.board.difficulty == Difficulty::Endless {
+                endless_seed(u32::from(self.session.board.puzzle_index))
+            } else {
+                0
+            };
             self.save
-                .store_session(&self.session, self.displayed_secs as u32, 0);
+                .store_session(&self.session, self.displayed_secs as u32, endless_seed_val);
         }
         self.pending_save_len = self.save.encode_into(&mut self.pending_save_buf);
         self.save_dirty = true;
@@ -191,7 +199,12 @@ impl GameplayState {
     }
 
     fn load_new_puzzle(&mut self, difficulty: Difficulty, index: usize) {
-        if let Ok(board) = load_board(difficulty, index) {
+        let board = if difficulty == Difficulty::Endless {
+            Some(generate_endless_board(index as u32))
+        } else {
+            load_board(difficulty, index).ok()
+        };
+        if let Some(board) = board {
             self.session = PuzzleSession::new(board);
             self.selected_cell = None;
             self.notes_mode = false;
@@ -274,10 +287,9 @@ impl GameplayState {
                         }
                     } else if diff == Difficulty::Endless {
                         if self.save.progress.is_endless_unlocked() {
-                            // Phase 5 adds deterministic Endless generation.
-                            self.toast_kind = ToastKind::ComingSoon("ENDLESS IN PHASE 5");
-                            self.toast_ticks = TOAST_TICKS;
-                            self.visual_dirty = true;
+                            let next_idx =
+                                self.save.progress.next_uncleared_index(Difficulty::Endless);
+                            self.load_new_puzzle(Difficulty::Endless, next_idx);
                             self.audio_haptics.push_sfx(SfxCue::Input);
                             self.audio_haptics.push_input_tap();
                         }
@@ -388,16 +400,16 @@ impl GameplayState {
             Screen::Victory => match action {
                 UiAction::VictoryNext => {
                     let info = self.victory_info.unwrap_or_default();
-                    let diff = if info.difficulty == Difficulty::Endless {
-                        Difficulty::Hard
+                    let diff = info.difficulty;
+                    let next_idx = if diff == Difficulty::Endless {
+                        usize::from(info.puzzle_index).saturating_add(1)
                     } else {
-                        info.difficulty
-                    };
-                    let cleared = self.save.progress.cleared_count(diff) as usize;
-                    let next_idx = if cleared >= PUZZLES_PER_DIFFICULTY {
-                        (info.puzzle_index as usize + 1) % PUZZLES_PER_DIFFICULTY
-                    } else {
-                        self.save.progress.next_uncleared_index(diff)
+                        let cleared = self.save.progress.cleared_count(diff) as usize;
+                        if cleared >= PUZZLES_PER_DIFFICULTY {
+                            (info.puzzle_index as usize + 1) % PUZZLES_PER_DIFFICULTY
+                        } else {
+                            self.save.progress.next_uncleared_index(diff)
+                        }
                     };
                     self.load_new_puzzle(diff, next_idx);
                     self.audio_haptics.push_sfx(SfxCue::Input);
@@ -519,7 +531,17 @@ impl GameplayState {
                                 let idx = self.session.board.puzzle_index;
                                 let checks = self.session.board.check_count;
                                 let secs = self.displayed_secs as u32;
-                                let info = self.save.progress.record_win(diff, idx, secs, checks);
+                                let mut info =
+                                    self.save.progress.record_win(diff, idx, secs, checks);
+                                if diff == Difficulty::Endless {
+                                    let seed = endless_seed(u32::from(idx));
+                                    info.endless_state_hash = Some(compute_endless_state_hash(
+                                        seed,
+                                        &self.session.board.cells,
+                                        checks,
+                                        secs,
+                                    ));
+                                }
                                 self.save.clear_slot(diff);
                                 self.victory_info = Some(info);
                                 self.error_flash_ticks = 0;
@@ -929,7 +951,7 @@ pub fn process_gameplay_input(app: &mut GameApp) {
                     screen = Screen::MainMenu;
                     paused = false;
                 }
-                UiAction::SelectDifficulty(d) if d != Difficulty::Endless => {
+                UiAction::SelectDifficulty(d) => {
                     diff = d;
                     screen = Screen::Gameplay;
                     paused = false;

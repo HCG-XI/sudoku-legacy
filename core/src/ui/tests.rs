@@ -7,7 +7,10 @@ use mp_runtime::prelude::*;
 use mp_schema::{TextMsdf, validate_scene};
 
 use crate::audio::{ERROR_HAPTIC_GAP_TICKS, HapticCue};
-use crate::game::{Difficulty, PUZZLES_PER_DIFFICULTY};
+use crate::game::{
+    Difficulty, EndlessCompletionProof, PUZZLES_PER_DIFFICULTY, endless_seed,
+    generate_endless_board, verify_endless_completion,
+};
 use crate::state::{SAVE_ENCODED_LEN, SAVE_MAX_BYTES, SaveCodecError, SaveData, Screen};
 use crate::ui::theme::{MODERN_FONT_REF, PIXEL_FONT_REF, ThemeId};
 use crate::{SudokuLegacy, take_pending_haptics};
@@ -723,4 +726,292 @@ fn audio_haptics_mute_and_error_double_pulse_runtime() {
     ); // Haptics OFF
     tap(&mut app, theme_chip_rect(1).cx, theme_chip_rect(1).cy, 23);
     assert_eq!(take_pending_haptics(&mut app, &mut haptics), 0);
+}
+
+#[test]
+fn endless_unlock_boundary_299_locked_vs_300_unlocked() {
+    let mut app = build_test_app();
+    let dir = app
+        .find_named("director")
+        .and_then(|id| app.entity(id))
+        .unwrap();
+
+    // Mark 299/300 campaign puzzles cleared (Hard #99 left uncleared).
+    {
+        let mut state = app
+            .world_mut()
+            .world_mut()
+            .get::<&mut GameplayState>(dir)
+            .unwrap();
+        for d in [Difficulty::Easy, Difficulty::Normal] {
+            for idx in 0..PUZZLES_PER_DIFFICULTY as u16 {
+                state.save.progress.set_cleared(d, idx);
+            }
+        }
+        for idx in 0..(PUZZLES_PER_DIFFICULTY as u16 - 1) {
+            state.save.progress.set_cleared(Difficulty::Hard, idx);
+        }
+        assert_eq!(state.save.progress.total_fixed_cleared(), 299);
+        assert!(!state.save.progress.is_endless_unlocked());
+        state.visual_dirty = true;
+    }
+
+    // Open Difficulty Select: Endless must be locked (`LOCKED 299/300`) and non-hittable.
+    tap(
+        &mut app,
+        main_menu_btn_rect(1).cx,
+        main_menu_btn_rect(1).cy,
+        1,
+    );
+    {
+        let mut state = app
+            .world_mut()
+            .world_mut()
+            .get::<&mut GameplayState>(dir)
+            .unwrap();
+        assert_eq!(
+            hit_test_screen(
+                state.screen,
+                &state.save,
+                Difficulty::Normal,
+                false,
+                diff_btn_rect(3).cx,
+                diff_btn_rect(3).cy,
+            ),
+            None
+        );
+        // Even calling apply_action directly while locked must keep us on DifficultySelect.
+        state.apply_action(UiAction::SelectDifficulty(Difficulty::Endless));
+        assert_eq!(
+            state.screen,
+            Screen::DifficultySelect {
+                continue_only: false
+            }
+        );
+        let badge_id = state.entities.unwrap().menu.btn_badges[3];
+        drop(state);
+        let badge_ent = app.entity(badge_id).unwrap();
+        let badge_txt = app.world().world().get::<&TextMsdf>(badge_ent).unwrap();
+        assert_eq!(badge_txt.text, "LOCKED 299/300");
+    }
+
+    // Start Hard (loads #99, the 300th puzzle), solve it, and press Check -> unlocks Endless!
+    tap(&mut app, diff_btn_rect(2).cx, diff_btn_rect(2).cy, 2);
+    {
+        let mut state = app
+            .world_mut()
+            .world_mut()
+            .get::<&mut GameplayState>(dir)
+            .unwrap();
+        assert_eq!(state.session.board.difficulty, Difficulty::Hard);
+        assert_eq!(state.session.board.puzzle_index, 99);
+        for i in 0..state.session.board.cell_count() {
+            if !state.session.board.is_given(i) {
+                let s = state.session.board.solution[i];
+                let _ = state.session.set_digit(i, s);
+            }
+        }
+        state.visual_dirty = true;
+    }
+    tap(&mut app, CHECK_RECT.cx, CHECK_RECT.cy, 3);
+    {
+        let state = app.world().world().get::<&GameplayState>(dir).unwrap();
+        assert_eq!(state.screen, Screen::Victory);
+        assert_eq!(state.save.progress.total_fixed_cleared(), 300);
+        assert!(state.save.progress.is_endless_unlocked());
+        assert!(state.victory_info.unwrap().endless_just_unlocked);
+    }
+
+    // Back to Main Menu -> Play New -> Endless is now unlocked & launchable!
+    tap(&mut app, main_menu_btn_rect(1).cx, 1448.0, 4);
+    tap(
+        &mut app,
+        main_menu_btn_rect(1).cx,
+        main_menu_btn_rect(1).cy,
+        5,
+    );
+    {
+        let state = app.world().world().get::<&GameplayState>(dir).unwrap();
+        assert_eq!(
+            hit_test_screen(
+                state.screen,
+                &state.save,
+                Difficulty::Normal,
+                false,
+                diff_btn_rect(3).cx,
+                diff_btn_rect(3).cy,
+            ),
+            Some(UiAction::SelectDifficulty(Difficulty::Endless))
+        );
+        let badge_id = state.entities.unwrap().menu.btn_badges[3];
+        drop(state);
+        let badge_ent = app.entity(badge_id).unwrap();
+        let badge_txt = app.world().world().get::<&TextMsdf>(badge_ent).unwrap();
+        assert_eq!(badge_txt.text, "0 CLEARED");
+    }
+}
+
+#[test]
+fn endless_gameplay_header_victory_progression_and_save_v1_roundtrip() {
+    let mut app = build_test_app();
+    let dir = app
+        .find_named("director")
+        .and_then(|id| app.entity(id))
+        .unwrap();
+
+    // Unlock Endless (300/300).
+    {
+        let mut state = app
+            .world_mut()
+            .world_mut()
+            .get::<&mut GameplayState>(dir)
+            .unwrap();
+        for d in [Difficulty::Easy, Difficulty::Normal, Difficulty::Hard] {
+            for idx in 0..PUZZLES_PER_DIFFICULTY as u16 {
+                state.save.progress.set_cleared(d, idx);
+            }
+        }
+        state.visual_dirty = true;
+    }
+
+    // Play New -> Endless (#1).
+    tap(
+        &mut app,
+        main_menu_btn_rect(1).cx,
+        main_menu_btn_rect(1).cy,
+        1,
+    );
+    tap(&mut app, diff_btn_rect(3).cx, diff_btn_rect(3).cy, 2);
+
+    let (editable_cell, editable_sol, expected_board_0) = {
+        let state = app.world().world().get::<&GameplayState>(dir).unwrap();
+        assert_eq!(state.screen, Screen::Gameplay);
+        assert_eq!(state.session.board.difficulty, Difficulty::Endless);
+        assert_eq!(state.session.board.puzzle_index, 0);
+        let expected = generate_endless_board(0);
+        assert_eq!(state.session.board.givens, expected.givens);
+        assert_eq!(state.session.board.solution, expected.solution);
+
+        let header_id = state.entities.unwrap().grid.header_title;
+        let diff_id = state.entities.unwrap().grid.difficulty_label;
+        let editable = (0..state.session.board.cell_count())
+            .find(|&i| !state.session.board.is_given(i))
+            .unwrap();
+        let sol = state.session.board.solution[editable];
+        drop(state);
+
+        let h_txt = app
+            .world()
+            .world()
+            .get::<&TextMsdf>(app.entity(header_id).unwrap())
+            .unwrap();
+        assert_eq!(h_txt.text, "ENDLESS #1");
+        let d_txt = app
+            .world()
+            .world()
+            .get::<&TextMsdf>(app.entity(diff_id).unwrap())
+            .unwrap();
+        assert_eq!(d_txt.text, "ENDLESS 9X9");
+        (editable, sol, expected)
+    };
+
+    // Place a digit, advance timer 120 ticks (2s), focus lost -> encode save_v1.bin.
+    let (r, c) = (editable_cell / 9, editable_cell % 9);
+    let cell = cell_rect(Difficulty::Endless, r, c);
+    tap(&mut app, cell.cx, cell.cy, 5);
+    let digit_btn = numpad_rect(Difficulty::Endless, editable_sol).unwrap();
+    tap(&mut app, digit_btn.cx, digit_btn.cy, 6);
+    app.run_ticks(120);
+    on_focus_lost(&mut app);
+
+    let mut buf = [0u8; SAVE_MAX_BYTES];
+    let len = take_pending_save(&mut app, &mut buf).expect("Endless auto-save encoded");
+    assert_eq!(len, SAVE_ENCODED_LEN);
+
+    // Reload into fresh app -> Continue -> Endless restores grid, index, time, and deterministic seed.
+    let mut app2 = build_test_app();
+    assert!(apply_loaded_save(&mut app2, &buf[..len]));
+    tap(
+        &mut app2,
+        main_menu_btn_rect(0).cx,
+        main_menu_btn_rect(0).cy,
+        1,
+    );
+    let dir2 = app2
+        .find_named("director")
+        .and_then(|id| app2.entity(id))
+        .unwrap();
+    {
+        let state2 = app2.world().world().get::<&GameplayState>(dir2).unwrap();
+        let badge_id = state2.entities.unwrap().menu.btn_badges[3];
+        drop(state2);
+        let badge_txt = app2
+            .world()
+            .world()
+            .get::<&TextMsdf>(app2.entity(badge_id).unwrap())
+            .unwrap();
+        assert_eq!(badge_txt.text, "#1 IN PROGRESS");
+    }
+
+    tap(&mut app2, diff_btn_rect(3).cx, diff_btn_rect(3).cy, 2);
+    let final_cells = {
+        let mut state2 = app2
+            .world_mut()
+            .world_mut()
+            .get::<&mut GameplayState>(dir2)
+            .unwrap();
+        assert_eq!(state2.screen, Screen::Gameplay);
+        assert_eq!(state2.session.board.difficulty, Difficulty::Endless);
+        assert_eq!(state2.session.board.puzzle_index, 0);
+        assert_eq!(state2.session.board.givens, expected_board_0.givens);
+        assert_eq!(state2.session.board.cell_value(editable_cell), editable_sol);
+        assert_eq!(state2.displayed_secs, 2);
+
+        for i in 0..state2.session.board.cell_count() {
+            if !state2.session.board.is_given(i) {
+                let s = state2.session.board.solution[i];
+                let _ = state2.session.set_digit(i, s);
+            }
+        }
+        state2.session.board.cells
+    };
+
+    // Press Check -> Victory updates Endless stats & produces valid canonical state_hash.
+    tap(&mut app2, CHECK_RECT.cx, CHECK_RECT.cy, 3);
+    {
+        let state2 = app2.world().world().get::<&GameplayState>(dir2).unwrap();
+        assert_eq!(state2.screen, Screen::Victory);
+        assert_eq!(state2.save.progress.endless_cleared, 1);
+        assert_eq!(state2.save.progress.best_times_secs[3], 2);
+        assert_eq!(state2.save.progress.clean_streaks[3], 1);
+        assert!(!state2.save.slot_in_progress(Difficulty::Endless));
+
+        let info = state2.victory_info.unwrap();
+        let state_hash = info.endless_state_hash.expect("endless state_hash set");
+        let proof = EndlessCompletionProof {
+            endless_index: info.puzzle_index,
+            seed: endless_seed(u32::from(info.puzzle_index)),
+            check_count: info.check_count,
+            elapsed_secs: info.elapsed_secs,
+            state_hash,
+        };
+        assert!(verify_endless_completion(&proof, &final_cells));
+    }
+
+    // Tap NEXT PUZZLE -> advances deterministically to Endless #2 (index 1).
+    tap(&mut app2, VICTORY_NEXT_RECT.cx, VICTORY_NEXT_RECT.cy, 4);
+    let state2 = app2.world().world().get::<&GameplayState>(dir2).unwrap();
+    assert_eq!(state2.screen, Screen::Gameplay);
+    assert_eq!(state2.session.board.difficulty, Difficulty::Endless);
+    assert_eq!(state2.session.board.puzzle_index, 1);
+    let expected_1 = generate_endless_board(1);
+    assert_eq!(state2.session.board.givens, expected_1.givens);
+    let header_id = state2.entities.unwrap().grid.header_title;
+    drop(state2);
+    let h_txt = app2
+        .world()
+        .world()
+        .get::<&TextMsdf>(app2.entity(header_id).unwrap())
+        .unwrap();
+    assert_eq!(h_txt.text, "ENDLESS #2");
 }

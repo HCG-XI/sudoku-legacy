@@ -1,6 +1,9 @@
 //! Zero-allocation binary `save_v1.bin` serializer/deserializer and per-mode save slots.
 
-use crate::game::{Difficulty, MAX_CELLS, PUZZLES_PER_DIFFICULTY, PuzzleSession, load_board};
+use crate::game::{
+    Difficulty, MAX_CELLS, PUZZLES_PER_DIFFICULTY, PuzzleSession, endless_seed,
+    generate_endless_board_from_seed, load_board,
+};
 use crate::state::stats::ProgressStats;
 use crate::ui::theme::ThemeId;
 
@@ -113,15 +116,23 @@ impl SaveData {
 
     /// Restores a saved [`PuzzleSession`] and elapsed seconds for `difficulty` if in progress.
     pub fn restore_session(&self, difficulty: Difficulty) -> Option<(PuzzleSession, u32)> {
-        if difficulty == Difficulty::Endless {
-            // Endless generation arrives in Phase 5.
-            return None;
-        }
         let slot = &self.active_slots[difficulty.slot_index()];
-        if !slot.in_progress || (slot.puzzle_index as usize) >= PUZZLES_PER_DIFFICULTY {
+        if !slot.in_progress {
             return None;
         }
-        let mut board = load_board(difficulty, slot.puzzle_index as usize).ok()?;
+        let mut board = if difficulty == Difficulty::Endless {
+            let seed = if slot.endless_seed != 0 {
+                slot.endless_seed
+            } else {
+                endless_seed(u32::from(slot.puzzle_index))
+            };
+            generate_endless_board_from_seed(slot.puzzle_index, seed)
+        } else {
+            if (slot.puzzle_index as usize) >= PUZZLES_PER_DIFFICULTY {
+                return None;
+            }
+            load_board(difficulty, slot.puzzle_index as usize).ok()?
+        };
         let count = board.cell_count();
         let max_d = board.max_digit();
         let valid_note_mask = (1u16 << max_d) - 1;

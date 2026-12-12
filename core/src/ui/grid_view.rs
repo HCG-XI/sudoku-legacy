@@ -869,7 +869,11 @@ impl GridViewEntities {
                 apply_font(&mut text.font, palette.font_ref);
                 text.color = palette.title_text;
                 text.text.clear();
-                let _ = write!(text.text, "SUDOKU #{}/100", board.puzzle_index + 1);
+                if difficulty == Difficulty::Endless {
+                    let _ = write!(text.text, "ENDLESS #{}", board.puzzle_index + 1);
+                } else {
+                    let _ = write!(text.text, "SUDOKU #{}/100", board.puzzle_index + 1);
+                }
             }
         }
         if let Some(entity) = app.entity(self.difficulty_label) {
@@ -1872,8 +1876,20 @@ impl MenuViewEntities {
                         let _ = writeln!(text.text, "CLEAR TIME: {mins:02}:{secs:02}");
                         let _ = writeln!(text.text, "CHECKS USED: {}", info.check_count);
                         let _ = writeln!(text.text, "CLEAN STREAK: {}", info.streak);
+                        if info.difficulty == Difficulty::Endless {
+                            let _ = writeln!(
+                                text.text,
+                                "ENDLESS CLEARED: {}",
+                                save.progress.endless_cleared
+                            );
+                        }
                         if let Some(milestone) = info.milestone_unlocked {
-                            let _ = writeln!(text.text, "MILESTONE: {milestone}/100 CLEARED!");
+                            if info.difficulty == Difficulty::Endless {
+                                let _ =
+                                    writeln!(text.text, "ENDLESS MILESTONE: {milestone} CLEARED!");
+                            } else {
+                                let _ = writeln!(text.text, "MILESTONE: {milestone}/100 CLEARED!");
+                            }
                         }
                         if info.difficulty_completed {
                             let _ = writeln!(text.text, "TIER COMPLETE: 100/100!");
@@ -2045,7 +2061,21 @@ fn set_menu_btn_with_badge(
     {
         text.text.clear();
         if diff == Difficulty::Endless {
-            if save.progress.is_endless_unlocked() {
+            if continue_only {
+                if save.slot_in_progress(diff) {
+                    let slot_data = &save.active_slots[diff.slot_index()];
+                    let _ = write!(text.text, "#{} IN PROGRESS", slot_data.puzzle_index + 1);
+                } else if save.progress.is_endless_unlocked() {
+                    text.text.push_str("NO SAVE");
+                } else {
+                    let _ = write!(
+                        text.text,
+                        "LOCKED {}/{}",
+                        save.progress.total_fixed_cleared(),
+                        PUZZLES_PER_DIFFICULTY * 3
+                    );
+                }
+            } else if save.progress.is_endless_unlocked() {
                 let _ = write!(text.text, "{} CLEARED", save.progress.endless_cleared);
             } else {
                 let _ = write!(

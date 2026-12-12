@@ -126,14 +126,12 @@ impl ProgressStats {
         }
 
         let new_tier_cleared = self.cleared_count(difficulty);
-        let milestone_unlocked = if difficulty != Difficulty::Endless
-            && new_tier_cleared > prev_tier_cleared
-            && new_tier_cleared.is_multiple_of(10)
-        {
-            Some(new_tier_cleared)
-        } else {
-            None
-        };
+        let milestone_unlocked =
+            if new_tier_cleared > prev_tier_cleared && new_tier_cleared.is_multiple_of(10) {
+                Some(new_tier_cleared)
+            } else {
+                None
+            };
         let difficulty_completed = difficulty != Difficulty::Endless
             && prev_tier_cleared < PUZZLES_PER_DIFFICULTY as u16
             && new_tier_cleared == PUZZLES_PER_DIFFICULTY as u16;
@@ -149,6 +147,7 @@ impl ProgressStats {
             milestone_unlocked,
             difficulty_completed,
             endless_just_unlocked,
+            endless_state_hash: None,
         }
     }
 }
