@@ -1,0 +1,139 @@
+# PLAN.md — Sudoku Legacy (Multi-Agent Execution Plan)
+
+## 1. Live Handoff Board
+
+| Field | Value |
+| ----- | ----- |
+| **Current Phase & Task** | Phase 0 — Task 0.1 (Environment & MindPalace Setup on Nobara Linux) |
+| **Status** | `IDLE` |
+| **Last Active Agent** | None |
+| **Last Verified Command** | None |
+| **Exact Next Action** | Verify Rust (`1.96+`) & Android SDK/NDK on Nobara Linux, clone MindPalace into `../MindPalace-The-Open-Game-Engine`, install `mp_cli` (or record exact CLI command), run `mp doctor`, and inspect engine docs/examples. |
+
+## 2. Multi-Agent Rules & Handoff Protocol
+
+- **Session Start:** Read `SPEC.md`, `PLAN.md` (Handoff Board + latest Work Log row), and run `git status`.
+- **Zero Hallucination:** Never guess MindPalace APIs, crate names, or `mindpalace.toml` keys; inspect the cloned engine's `docs/` and `examples/` in `../MindPalace-The-Open-Game-Engine` first.
+- **Scope Lock:** Follow `SPEC.md` strictly; enforce all Anti-Features, zero-allocation hot loops, and 2D-only build (`mp_render_2d`).
+- **Execution Scope:** Execute **ONE** phase (or single assigned task), run its Verification Gate, then **STOP** for human review.
+- **Mandatory Handoff (before stopping or if blocked):** Check off `[x]` completed tasks, update the Live Handoff Board, append one row to the Agent Work Log, and run a local `git commit` if the Verification Gate passed.
+
+## 3. Architecture & File Tree
+
+### Proposed Directory Layout
+
+```text
+sudoku_legacy/
+├── SPEC.md
+├── PLAN.md
+├── mindpalace.toml          # Engine config, AdMob & Play Games v2 feature switches
+├── Cargo.toml
+├── assets/
+│   ├── puzzles/             # Packed 300-puzzle dataset (binary/compact text)
+│   ├── fonts/               # Pixel font (Retro Nokia) + MSDF font (Modern)
+│   └── audio/               # Short OGG/WAV retro beeps, soft clicks, win jingle
+└── src/
+    ├── main.rs              # MindPalace entry point & lifecycle hooks
+    ├── game/
+    │   ├── mod.rs
+    │   ├── board.rs         # 6x6 & 9x9 fixed-size stack arrays (zero-alloc)
+    │   ├── rules.rs         # Validation, manual Check, Notes bitmask, Undo ring buffer
+    │   ├── dataset.rs       # Zero-alloc loader for 300 fixed puzzles
+    │   └── endless.rs       # Deterministic Xoshiro256++ generator + state_hash
+    ├── state/
+    │   ├── mod.rs
+    │   ├── screen.rs        # Screen enum (Menu, DiffSelect, Play, Victory, Settings, HowTo)
+    │   ├── save.rs          # Auto-save serialization & per-mode slots
+    │   └── stats.rs         # Cleared flags, streaks, best times, Endless unlock check
+    ├── ui/
+    │   ├── mod.rs
+    │   ├── theme.rs         # Retro Nokia, Dark Minimal, Classic Paper palettes
+    │   ├── grid_view.rs     # 2D quad batching & MSDF digit/note rendering
+    │   └── screens.rs       # Layout & touch hit-testing for all screens
+    ├── audio/
+    │   └── mod.rs           # Theme-aware SFX + Android haptics wrapper
+    └── services/
+        └── mod.rs           # Play Games v2 (Sign-in/Achievements/Leaderboards) & AdMob
+```
+
+### Locked Technical Decisions
+
+- **300-Puzzle Storage Format:** Compact embedded/packed binary or fixed-width ASCII blob (`assets/puzzles/pack_v1.bin`) storing 100×6x6 (36 bytes givens + 36 bytes solution) and 200×9x9 (81 bytes givens + 81 bytes solution) = ~39.6 KB total; loaded into stack/static buffers with zero runtime heap allocation.
+- **Auto-Save Schema:** Versioned compact binary/JSON file in app internal storage (`save_v1.bin`) storing: `settings` (theme, audio, haptics, pure_classic), `progress` (300-bit cleared bitmask, per-mode clean streaks, endless_count), and `active_slots[4]` (per-mode: `puzzle_id`, `cells[81]`, `notes_mask[81]` as `u16`, `elapsed_secs`, `check_count`, `endless_seed`).
+- **Endless Seed & Hash Verification:** Each Endless puzzle is generated deterministically from `(base_seed ^ endless_index)` via MindPalace `Xoshiro256++`. On completion, compute canonical `state_hash` over `(seed, final_grid, check_count, elapsed_secs)` to validate integrity before submitting to Play Games Leaderboards.
+
+## 4. Implementation Phases
+
+### Phase 0: Environment & MindPalace Setup (Nobara Linux)
+
+- [ ] Verify Rust (`1.96+`), `cargo`, `adb`, and Android SDK/NDK (API level + 16 KB alignment tools) on Nobara Linux.
+- [ ] Clone `https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine` into a **sibling directory** (`../MindPalace-The-Open-Game-Engine`) — **NOT** inside `sudoku_legacy/` (avoids nested git repos and prevents agents from indexing the engine codebase).
+- [ ] Install `mp_cli` locally (e.g., `cargo install --path ../MindPalace-The-Open-Game-Engine/crates/mp_cli` or exact crate path) so `mp` is on `PATH` — or record the exact CLI invocation command in the Live Handoff Board — then run `mp doctor`.
+- [ ] Inspect `../MindPalace-The-Open-Game-Engine/docs/GETTING_STARTED.md`, `CLI_REFERENCE.md`, `ANDROID_AND_MONETIZATION.md`, and `examples/m2_arcade` to verify exact APIs and `mindpalace.toml` schema.
+- [ ] Scaffold project (`mindpalace.toml`, `Cargo.toml`, `src/main.rs`) with 2D-only rendering (`mp_render_2d`) and no 3D dependency.
+- **Verification Gate:**
+  - Commands: `cargo check`, `mp validate .`, and `mp preview .`
+  - Pass Criteria: `mp doctor` passes, `mp` CLI works cleanly from `sudoku_legacy/`, blank 2D window renders in desktop preview, exit code `0`.
+
+### Phase 1: Core Sudoku Logic & 300-Puzzle Dataset
+
+- [ ] Implement fixed-size, zero-allocation board representation (`6x6` and `9x9`), `Notes` (`u16` bitmask), and fixed-capacity `Undo` ring buffer in `src/game/board.rs` and `src/game/rules.rs`.
+- [ ] Implement manual `Check` logic (flags wrong user cells without revealing answers, increments `check_count`, detects win) in `src/game/rules.rs`.
+- [ ] Generate/package 300 verified unique-solution puzzles (100 Easy 6x6, 100 Normal 9x9, 100 Hard 9x9) into `assets/puzzles/pack_v1.bin` and implement loader in `src/game/dataset.rs`.
+- [ ] Add unit tests verifying all 300 puzzles have exactly 1 unique solution and zero-allocation hot-path operations.
+- **Verification Gate:**
+  - Commands: `cargo test` and `cargo clippy --all-targets -- -D warnings`
+  - Pass Criteria: All unit tests pass (300/300 unique solutions verified), 0 clippy warnings.
+
+### Phase 2: 2D Grid Rendering, Touch Input & Gameplay Controls
+
+- [ ] Implement 2D grid renderer (thick 2x3 / 3x3 dividers, 5 distinct cell states, MSDF/pixel digits, mini-grid notes) in `src/ui/grid_view.rs`.
+- [ ] Wire touch hit-testing for grid cells, Action Bar (`Check`, `MM:SS` Timer, `Back`), mini toolbar (`Undo`, `Erase`, `Notes`), and dynamic numpad (`1–6` / `1–9`) in `src/ui/screens.rs`.
+- [ ] Implement temporary error highlight flash on `Check` and quiet toast when valid-but-incomplete.
+- **Verification Gate:**
+  - Commands: `mp validate .`, `mp preview .`, and `mp snap` (capture 6x6 and 9x9 gameplay frames).
+  - Pass Criteria: Interactive play works end-to-end on desktop preview; snapshots show crisp grid lines, notes, and selection states.
+
+### Phase 3: Screen Flow, Themes, Auto-Save & Android Lifecycle
+
+- [ ] Implement all screens and state transitions in `src/state/screen.rs` and `src/ui/screens.rs` (Main Menu with 4 buttons & conditional `Continue`, Difficulty Select with locked `Endless`, `How to Play`, `Victory Overlay`, `Settings`).
+- [ ] Implement 3 visual themes (`Retro Nokia` default, `Dark Minimal`, `Classic Paper`) and `Pure Classic Mode` toggle in `src/ui/theme.rs`.
+- [ ] Implement `save_v1.bin` auto-save/load (triggered on every move, Pause, and `LostFocus`) and progress tracking in `src/state/save.rs` and `src/state/stats.rs`.
+- [ ] Hook MindPalace Android lifecycle (`LostFocus` -> pause timer, hide grid, flush save) in `src/main.rs`.
+- **Verification Gate:**
+  - Commands: `cargo test`, `mp sim --ticks 600 --json .`, and `mp snap` (all 3 themes).
+  - Pass Criteria: Auto-save survives restart, `Continue` enables/disables accurately, all 3 themes render cleanly, deterministic `mp sim` exits `0`.
+
+### Phase 4: Audio & Haptics
+
+- [ ] Add lightweight audio assets (`assets/audio/`) for retro beeps, modern soft clicks, and win jingle.
+- [ ] Implement theme-aware SFX playback, Mute toggle, and Android haptic feedback (input tap + double-pulse Check error) in `src/audio/mod.rs`.
+- [ ] Ensure `AudioFocus` pause/resume integrates cleanly with MindPalace lifecycle.
+- **Verification Gate:**
+  - Commands: `cargo check` and `mp preview .`
+  - Pass Criteria: Audio plays/mutes cleanly per theme with zero hot-loop allocations.
+
+### Phase 5: Deterministic Endless Mode
+
+- [ ] Implement deterministic 9x9 Hard+ puzzle generator using MindPalace `Xoshiro256++` RNG in `src/game/endless.rs`.
+- [ ] Enforce unlock gate (all 300 puzzles cleared) in `src/state/stats.rs` and Difficulty Select UI.
+- [ ] Implement canonical `state_hash` verification over completed Endless runs for leaderboard integrity.
+- **Verification Gate:**
+  - Commands: `cargo test` and `mp sim --ticks 600 --seed 42 --json .`
+  - Pass Criteria: Identical seeds produce identical puzzles and `state_hash` across runs; unlock gate verified by unit test.
+
+### Phase 6: Google Play Games v2, AdMob & Android Release Build
+
+- [ ] **Test Credentials Note:** Use **Google Official Test Ad Unit IDs** (AdMob) and a **local debug/test signing keystore** (`--allow-debug-signing` or local keystore) during implementation and verification so agents never stall waiting for live AdMob or Google Play Console production credentials.
+- [ ] Configure `mindpalace.toml` to enable **Google Play Games v2 (`22.1.0`)** and **AdMob (`25.5.0`)** only (compile out Play Billing & LevelPlay).
+- [ ] Implement Sign-in, Achievements (10-level milestones per difficulty, 5-in-a-row error-free streak, difficulty clears, Endless unlock/milestones), and Leaderboards in `src/services/mod.rs`.
+- [ ] Wire AdMob post-puzzle Break Time interstitial (1 per completed puzzle) and Settings -> `Watch an Ad` button; verify zero banners/mid-game ads.
+- [ ] Build release Android APK/AAB and verify 16 KB page-size alignment.
+- **Verification Gate:**
+  - Commands: `mp build android --release --apk --allow-debug-signing .` and 16 KB alignment check (`zipalign -c -P 16 4` / ELF `LOAD` check).
+  - Pass Criteria: Release APK/AAB builds cleanly with test credentials, 16 KB alignment passes, no unused SDKs present, all SPEC.md features verified on Android device.
+
+## 5. Agent Work Log
+
+| Session | Agent | Phase/Task | Files Touched | Verification | Notes/Blockers |
+| ----- | ----- | ----- | ----- | ----- | ----- |
