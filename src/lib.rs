@@ -34,6 +34,29 @@ mod android_host {
 
     const SCENE_PATH: &str = "scenes/main.scene.json";
 
+    /// Resolves `assets/...` paths cleanly whether Gradle stages `assets/` under
+    /// `APK assets/assets/...` or `APK assets/...` (`mp doctor --repair-shell` fallback).
+    struct ApkAssetSource(AndroidAssetSource);
+
+    impl AssetSource for ApkAssetSource {
+        fn root(&self) -> Option<&std::path::Path> {
+            self.0.root()
+        }
+
+        fn read_bytes(&self, path: &std::path::Path) -> std::io::Result<Vec<u8>> {
+            match self.0.read_bytes(path) {
+                Ok(bytes) => Ok(bytes),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                    if let Ok(stripped) = path.strip_prefix("assets") {
+                        return self.0.read_bytes(stripped).or(Err(err));
+                    }
+                    Err(err)
+                }
+                Err(err) => Err(err),
+            }
+        }
+    }
+
     pub struct AndroidSudokuHost {
         app: GameApp,
         shim: EngineShim<AndroidPlatform>,
@@ -52,8 +75,9 @@ mod android_host {
 
     impl AndroidSudokuHost {
         pub fn new(android: &AndroidApp) -> Self {
-            let source: Arc<dyn AssetSource> =
-                Arc::new(AndroidAssetSource::new(android.asset_manager()));
+            let source: Arc<dyn AssetSource> = Arc::new(ApkAssetSource(AndroidAssetSource::new(
+                android.asset_manager(),
+            )));
             let text = source
                 .read_string(std::path::Path::new(SCENE_PATH))
                 .expect("APK contains scenes/main.scene.json");

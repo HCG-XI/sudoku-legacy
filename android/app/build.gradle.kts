@@ -189,6 +189,7 @@ abstract class SyncGameAssetsTask : DefaultTask() {
                     // data; the baked companions must still ship, so the
                     // recursive exclude never swallows `*.atlas.rgba`.
                     exclude("**/*.png", "**/*.ttf", "**/*.otf", "**/*.frames.json")
+                    into("assets")
                 }
             }
             if (hostFile.isPresent) {
