@@ -67,13 +67,13 @@ sudoku_legacy/
 ### Phase 0: Environment & MindPalace Setup (Nobara Linux)
 
 - [ ] Verify Rust (`1.96+`), `cargo`, `adb`, and Android SDK/NDK (API level + 16 KB alignment tools) on Nobara Linux.
-- [ ] Clone `https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine` into a **sibling directory** (`../MindPalace-The-Open-Game-Engine`) — **NOT** inside `sudoku_legacy/` (avoids nested git repos and prevents agents from indexing the engine codebase).
-- [ ] Install `mp_cli` locally (e.g., `cargo install --path ../MindPalace-The-Open-Game-Engine/crates/mp_cli` or exact crate path) so `mp` is on `PATH` — or record the exact CLI invocation command in the Live Handoff Board — then run `mp doctor`.
-- [ ] Inspect `../MindPalace-The-Open-Game-Engine/docs/GETTING_STARTED.md`, `CLI_REFERENCE.md`, `ANDROID_AND_MONETIZATION.md`, and `examples/m2_arcade` to verify exact APIs and `mindpalace.toml` schema.
-- [ ] Scaffold project (`mindpalace.toml`, `Cargo.toml`, `src/main.rs`) with 2D-only rendering (`mp_render_2d`) and no 3D dependency.
+- [ ] Clone `https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine` into a **sibling directory** (`../MindPalace-The-Open-Game-Engine`) — **NOT** inside `sudoku_legacy/`.
+- [ ] Inspect `../MindPalace-The-Open-Game-Engine/docs/GETTING_STARTED.md`, `AI_AGENT_WORKFLOW.md`, `GAME_DEV_GUIDE.md`, `CLI_REFERENCE.md`, `ARCHITECTURE.md`, `ANDROID_AND_MONETIZATION.md`, and `examples/m2_arcade` **before** building or writing any code.
+- [ ] Build the engine CLI from source (no prebuilt binaries): install `mp_cli` in release mode (`cargo install --path` using the exact crate path from `GETTING_STARTED.md`, or `cargo build --release -p mp_cli` and record the exact CLI command in the Live Handoff Board), then run `mp doctor`.
+- [ ] Scaffold `sudoku_legacy` using `mp new --template rust` (or the exact workflow in `GAME_DEV_GUIDE.md`), configured for 2D-only rendering (`mp_render_2d`, 0 KB 3D) and linked to the local MindPalace crates.
 - **Verification Gate:**
   - Commands: `cargo check`, `mp validate .`, and `mp preview .`
-  - Pass Criteria: `mp doctor` passes, `mp` CLI works cleanly from `sudoku_legacy/`, blank 2D window renders in desktop preview, exit code `0`.
+  - Pass Criteria: `mp doctor` passes, `mp` CLI built from source works cleanly from `sudoku_legacy/`, blank 2D window renders in desktop preview, exit code `0`.
 
 ### Phase 1: Core Sudoku Logic & 300-Puzzle Dataset
 
