@@ -4,11 +4,11 @@
 
 | Field | Value |
 | ----- | ----- |
-| **Current Phase & Task** | Phase 2 — 2D Grid Rendering, Touch Input & Gameplay Controls |
-| **Status** | `READY` (Phase 1 complete; awaiting human approval for Phase 2) |
+| **Current Phase & Task** | Phase 3 — Screen Flow, Themes, Auto-Save & Android Lifecycle |
+| **Status** | `READY` (Phase 2 complete; awaiting human approval for Phase 3) |
 | **Last Active Agent** | Antigravity |
-| **Last Verified Command** | `cargo fmt --all` (`0`), `cargo test --workspace` (`7` unit + `1` zero_allocation integration = `8 passed, 0 failed`; 300/300 unique solutions verified), `cargo clippy --workspace --all-targets -- -D warnings` (`0` warnings), `/home/hcg-xii/.cargo/bin/mp validate . --json` (`ok: true`) |
-| **Exact Next Action** | Start Phase 2: implement 2D grid renderer (thick 2x3 / 3x3 dividers, 5 distinct cell states, MSDF/pixel digits, mini-grid notes) in `core/src/ui/grid_view.rs`, wire touch hit-testing for grid cells, Action Bar (`Check`, `MM:SS` Timer, `Back`), mini toolbar (`Undo`, `Erase`, `Notes`), and dynamic numpad (`1–6` / `1–9`) in `core/src/ui/screens.rs`, plus error flash and valid-incomplete toast; verify with `mp validate .`, `mp preview .`, and `mp snap`. |
+| **Last Verified Command** | `cargo fmt --all` (`0`), `cargo test --workspace` (`11 passed, 0 failed`, incl. 0 heap allocs in `zero_allocation` & `zero_allocation_runtime`), `cargo clippy --workspace --all-targets -- -D warnings` (`0`), `/home/hcg-xii/.cargo/bin/mp validate` (all 3 scenes `ok`), `/home/hcg-xii/.cargo/bin/mp snap` (`/tmp/sudoku_6x6.png` & `/tmp/sudoku_9x9.png` `ok`), `/home/hcg-xii/.cargo/bin/mp preview .` (launched cleanly) |
+| **Exact Next Action** | Start Phase 3: implement all screens/transitions (`Main Menu` with 4 buttons & conditional `Continue`, `Difficulty Select` with locked `Endless`, `How to Play`, `Victory Overlay`, `Settings`) in `core/src/state/screen.rs` & `core/src/ui/screens.rs`, 3 visual themes (`Retro Nokia`, `Dark Minimal`, `Classic Paper`) + `Pure Classic Mode` toggle in `core/src/ui/theme.rs`, `save_v1.bin` auto-save/load & progress tracking in `core/src/state/{save.rs,stats.rs}`, and Android `LostFocus` lifecycle hook in `src/lib.rs` / `core/src/lib.rs`. |
 
 ## 2. Multi-Agent Rules & Handoff Protocol
 
@@ -103,9 +103,9 @@ sudoku_legacy/
 
 ### Phase 2: 2D Grid Rendering, Touch Input & Gameplay Controls
 
-- [ ] Implement 2D grid renderer (thick 2x3 / 3x3 dividers, 5 distinct cell states, MSDF/pixel digits, mini-grid notes) in `core/src/ui/grid_view.rs`.
-- [ ] Wire touch hit-testing for grid cells, Action Bar (`Check`, `MM:SS` Timer, `Back`), mini toolbar (`Undo`, `Erase`, `Notes`), and dynamic numpad (`1–6` / `1–9`) in `core/src/ui/screens.rs`.
-- [ ] Implement temporary error highlight flash on `Check` and quiet toast when valid-but-incomplete.
+- [x] Implement 2D grid renderer (thick 2x3 / 3x3 dividers, 5 distinct cell states, MSDF/pixel digits, mini-grid notes) in `core/src/ui/grid_view.rs`.
+- [x] Wire touch hit-testing for grid cells, Action Bar (`Check`, `MM:SS` Timer, `Back`), mini toolbar (`Undo`, `Erase`, `Notes`), and dynamic numpad (`1–6` / `1–9`) in `core/src/ui/screens.rs`.
+- [x] Implement temporary error highlight flash on `Check` and quiet toast when valid-but-incomplete.
 - **Verification Gate:**
   - Commands: `mp validate .`, `mp preview .`, and `mp snap` (capture 6x6 and 9x9 gameplay frames).
   - Pass Criteria: Interactive play works end-to-end on desktop preview; snapshots show crisp grid lines, notes, and selection states.
@@ -156,3 +156,4 @@ sudoku_legacy/
 | 1 | Antigravity | Phase 0 — Environment & MindPalace Setup | `PLAN.md`, `Cargo.toml`, `Cargo.lock`, `core/`, `host/`, `src/lib.rs`, `mindpalace.toml`, `mp_host.json`, `scenes/main.scene.json`, `schemas/scene.schema.json`, `android/`, `.cargo/config.toml`, `AGENTS.md`, `.agents/`, `.gitignore` | `mp doctor` (ok, NVIDIA RTX 3050 Vulkan), `cargo check --workspace` (exit 0), `cargo tree -i mp_render_3d` (excluded), `mp validate . --json` (ok), `mp snap` (ok, 569368 non-bg px), `mp preview .` (launched cleanly) | Installed `alsa-lib-devel`, `rust 1.100.0`, `cargo 1.100.0`, `clippy 0.1.100`, `rustfmt 1.11.0` via dnf; built `mp_cli` from source (`/home/hcg-xii/.cargo/bin/mp`). `rustup` Android targets + `cargo-ndk` deferred until Phase 6 Android build. |
 | 2 | Antigravity | Pre-Phase 1 Housekeeping | `ENGINE_FEEDBACK.md`, `.agents/skills/mindpalace/SKILL.md`, `PLAN.md` | `git status` clean after commit | Created `ENGINE_FEEDBACK.md` with 3 Phase 0 entries; fixed `SKILL.md` YAML frontmatter locally; aligned `PLAN.md` file tree & phase paths to `core/`, `host/`, `src/lib.rs` and added Engine Feedback rule. |
 | 3 | Antigravity | Phase 1 — Core Sudoku Logic & 300-Puzzle Dataset | `Cargo.toml`, `PLAN.md`, `assets/puzzles/pack_v1.bin`, `core/src/lib.rs`, `core/src/game/{mod.rs,board.rs,rules.rs,dataset.rs,tests.rs}`, `core/examples/gen_pack.rs`, `core/tests/zero_allocation.rs` | `cargo test --workspace` (`8 passed, 0 failed`, 300/300 unique solutions + 0 heap allocs), `cargo clippy --workspace --all-targets -- -D warnings` (`0`), `mp validate . --json` (`ok`) | Moved `mp_player_host` under Android target deps in `Cargo.toml` to fix host unused-dependency clippy failure; generated `pack_v1.bin` (`39,608` B) deterministically via `DeterministicRng` (`112.14ms`). |
+| 4 | Antigravity | Phase 2 — 2D Grid Rendering, Touch Input & Gameplay Controls | `ENGINE_FEEDBACK.md`, `PLAN.md`, `core/Cargo.toml`, `core/src/lib.rs`, `core/src/ui/{mod.rs,grid_view.rs,screens.rs,tests.rs}`, `core/tests/zero_allocation_runtime.rs`, `assets/fonts/silkscreen.msdf.{json,rgba}`, `assets/fonts/OFL.txt`, `scenes/{main,snap_6x6,snap_9x9}.scene.json` | `cargo test --workspace` (`11 passed, 0 failed`, 0 runtime heap allocs), `cargo clippy --workspace --all-targets -- -D warnings` (`0`), `mp validate` (`ok`), `mp snap` (`/tmp/sudoku_6x6.png` & `/tmp/sudoku_9x9.png` visually verified), `mp preview .` (launched cleanly) | Baked `Silkscreen-Regular.ttf` MSDF font via `mp bake font`; added `mp_schema` to `core/Cargo.toml` and logged prelude gap in `ENGINE_FEEDBACK.md`. |

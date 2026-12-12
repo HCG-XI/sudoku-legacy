@@ -5,3 +5,9 @@ edition = "2024"
 
 [dependencies]
 mp_runtime = { path = "/home/hcg-xii/Projects/MindPalace-The-Open-Game-Engine/crates/mp_runtime" }
+mp_schema = { path = "/home/hcg-xii/Projects/MindPalace-The-Open-Game-Engine/crates/mp_schema" }
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+mp_platform = { path = "/home/hcg-xii/Projects/MindPalace-The-Open-Game-Engine/crates/mp_platform" }
+mp_render_2d = { path = "/home/hcg-xii/Projects/MindPalace-The-Open-Game-Engine/crates/mp_render_2d" }

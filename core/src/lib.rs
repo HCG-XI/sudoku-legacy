@@ -4,6 +4,7 @@
 //! binary link the same code without disabling Fat LTO.
 
 pub mod game;
+pub mod ui;
 
 use mp_runtime::prelude::*;
 
@@ -11,7 +12,11 @@ use mp_runtime::prelude::*;
 pub struct SudokuLegacy;
 
 impl GamePlugin for SudokuLegacy {
-    fn register(&self, _app: &mut GameApp) {
-        // Register custom components and FixedStage systems here.
+    fn register(&self, app: &mut GameApp) {
+        app.register_component::<ui::GameplaySnapshot>("SudokuGameplaySnapshot");
+        app.add_fixed_system(FixedStage::PreUpdate, ui::initialize_gameplay);
+        app.add_fixed_system(FixedStage::Update, ui::process_gameplay_input);
+        app.add_fixed_system(FixedStage::Update, ui::tick_gameplay_timers);
+        app.add_fixed_system(FixedStage::PostUpdate, ui::sync_gameplay_render);
     }
 }

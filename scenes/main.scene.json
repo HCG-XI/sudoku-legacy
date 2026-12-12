@@ -5,137 +5,38 @@
   "canvas": {
     "width": 1080,
     "height": 2400,
-    "background": [
-      0.03,
-      0.035,
-      0.06,
-      1.0
-    ]
+    "background": [0.11, 0.23, 0.14, 1.0]
   },
   "root_entities": [
     {
-      "id": 4,
-      "name": "camera",
-      "components": {
-        "Transform": {
-          "x": 540.0,
-          "y": 1200.0,
-          "rot": 0.0,
-          "scale_x": 1.0,
-          "scale_y": 1.0
-        },
-        "Camera2D": {
-          "x": 540.0,
-          "y": 1200.0,
-          "zoom": 1.0
-        }
-      }
-    },
-    {
       "id": 1,
-      "name": "card",
+      "name": "director",
       "components": {
-        "Transform": {
-          "x": 540.0,
-          "y": 1050.0,
-          "rot": 0.0,
-          "scale_x": 1.0,
-          "scale_y": 1.0
-        },
-        "ShapeSdf": {
-          "shape": "rounded_rect",
-          "size": [
-            880.0,
-            620.0
-          ],
-          "corner_radius": 56.0,
-          "fill": [
-            0.16,
-            0.42,
-            0.86,
-            1.0
-          ],
-          "border": [
-            0.93,
-            0.95,
-            1.0,
-            1.0
-          ],
-          "border_width": 6.0
-        }
+        "Transform": { "x": 0.0, "y": 0.0 }
       }
     },
     {
       "id": 2,
-      "name": "orb",
+      "name": "camera",
       "components": {
-        "Transform": {
-          "x": 360.0,
-          "y": 1050.0,
-          "rot": 0.0,
-          "scale_x": 1.0,
-          "scale_y": 1.0
-        },
-        "ShapeSdf": {
-          "shape": "circle",
-          "size": [
-            220.0,
-            220.0
-          ],
-          "corner_radius": 110.0,
-          "fill": [
-            0.99,
-            0.74,
-            0.23,
-            1.0
-          ],
-          "border": [
-            1.0,
-            1.0,
-            1.0,
-            1.0
-          ],
-          "border_width": 0.0
-        }
+        "Transform": { "x": 540.0, "y": 1200.0 },
+        "Camera2D": { "x": 540.0, "y": 1200.0, "zoom": 1.0 }
       }
     },
     {
       "id": 3,
-      "name": "player",
+      "name": "header_title",
       "components": {
-        "Transform": {
-          "x": 540.0,
-          "y": 1900.0,
-          "rot": 0.0,
-          "scale_x": 1.0,
-          "scale_y": 1.0
-        },
-        "ShapeSdf": {
-          "shape": "circle",
-          "size": [
-            180.0,
-            180.0
-          ],
-          "corner_radius": 90.0,
-          "fill": [
-            0.98,
-            0.35,
-            0.42,
-            1.0
-          ],
-          "border": [
-            1.0,
-            1.0,
-            1.0,
-            1.0
-          ],
-          "border_width": 0.0
+        "Transform": { "x": 54.0, "y": 202.625 },
+        "TextMsdf": {
+          "font": "../assets/fonts/silkscreen.msdf.json",
+          "text": "SUDOKU LEGACY",
+          "size": 34.0,
+          "color": [0.92, 0.99, 0.89, 1.0],
+          "z_layer": 10.0,
+          "align": "left"
         }
       }
     }
-  ],
-  "ui": null,
-  "tweens": [],
-  "transitions": [],
-  "particle_emitters": []
+  ]
 }

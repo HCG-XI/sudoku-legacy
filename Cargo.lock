@@ -2612,7 +2612,11 @@ dependencies = [
 name = "sudoku-legacy-core"
 version = "0.1.0"
 dependencies = [
+ "mp_platform",
+ "mp_render_2d",
  "mp_runtime",
+ "mp_schema",
+ "serde",
 ]
 
 [[package]]
