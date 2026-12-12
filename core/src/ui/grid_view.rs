@@ -65,7 +65,11 @@ pub const MENU_BTN_HEIGHT: f32 = 148.0;
 pub const MENU_BACK_RECT: Rect = Rect::new(540.0, 1520.0, 520.0, 120.0);
 pub const HOWTO_CARD_RECT: Rect = Rect::new(540.0, 940.0, 900.0, 820.0);
 pub const SETTINGS_BACK_RECT: Rect = Rect::new(540.0, 1600.0, 520.0, 112.0);
+pub const PURE_CLASSIC_INFO_RECT: Rect = Rect::new(906.0, 1020.0, 108.0, 108.0);
+pub const PURE_CLASSIC_POPUP_RECT: Rect = Rect::new(540.0, 1848.0, 840.0, 210.0);
 pub const MENU_TOAST_RECT: Rect = Rect::new(540.0, 1744.0, 840.0, 74.0);
+pub const PAUSE_RESUME_RECT: Rect = Rect::new(540.0, 742.0, 560.0, 124.0);
+pub const PAUSE_MENU_RECT: Rect = Rect::new(540.0, 906.0, 560.0, 124.0);
 pub const VICTORY_CARD_RECT: Rect = Rect::new(540.0, 840.0, 880.0, 600.0);
 pub const VICTORY_NEXT_RECT: Rect = Rect::new(540.0, 1276.0, 720.0, 134.0);
 pub const VICTORY_MENU_RECT: Rect = Rect::new(540.0, 1448.0, 720.0, 134.0);
@@ -88,15 +92,15 @@ pub const fn diff_btn_rect(index: usize) -> Rect {
 /// Returns the Settings action button rectangle for `index` in `0..6`.
 /// Slots 0..2 sit above the theme chip row; slots 2..6 sit below it.
 pub const fn settings_btn_rect(index: usize) -> Rect {
-    let cy = match index {
-        0 => 580.0,
-        1 => 714.0,
-        2 => 1020.0,
-        3 => 1154.0,
-        4 => 1288.0,
-        _ => 1422.0,
+    let (cx, w, cy) = match index {
+        0 => (540.0, 840.0, 580.0),
+        1 => (540.0, 840.0, 714.0),
+        2 => (478.0, 716.0, 1020.0),
+        3 => (540.0, 840.0, 1154.0),
+        4 => (540.0, 840.0, 1288.0),
+        _ => (540.0, 840.0, 1422.0),
     };
-    Rect::new(540.0, cy, 840.0, 108.0)
+    Rect::new(cx, cy, w, 108.0)
 }
 
 /// Returns the Settings theme selector chip rectangle for `index` in `0..3`.
@@ -186,6 +190,10 @@ pub struct GridViewEntities {
     pub dividers: [StableId; 4],
     pub pause_overlay: StableId,
     pub pause_overlay_text: StableId,
+    pub pause_resume_btn: StableId,
+    pub pause_resume_text: StableId,
+    pub pause_menu_btn: StableId,
+    pub pause_menu_text: StableId,
 
     pub pause_btn: StableId,
     pub pause_text: StableId,
@@ -228,6 +236,10 @@ pub struct MenuViewEntities {
     pub theme_chip_texts: [StableId; 3],
     pub toast_bg: StableId,
     pub toast_text: StableId,
+    pub pure_classic_info_btn: StableId,
+    pub pure_classic_info_text: StableId,
+    pub pure_classic_popup_bg: StableId,
+    pub pure_classic_popup_text: StableId,
 }
 
 /// Full view parameters passed to [`AllViewEntities::sync`].
@@ -242,6 +254,7 @@ pub struct AppViewState<'a> {
     pub elapsed_secs: u64,
     pub toast_kind: ToastKind,
     pub victory_info: Option<VictoryInfo>,
+    pub pure_classic_info_open: bool,
 }
 
 struct TextSpec<'a> {
@@ -464,13 +477,56 @@ impl GridViewEntities {
             app,
             TextSpec {
                 x: GRID_CENTER_X,
-                y: palette.baseline_y_multiline(GRID_CENTER_Y, 34.0, 2),
+                y: palette.baseline_y_single(560.0, 48.0),
+                size: 48.0,
+                color: palette.btn_text,
+                align: TextAlign::Center,
+                max_width: None,
+                initial: "PAUSED",
+                reserve: 24,
+            },
+        );
+        // Spawned AFTER `pause_overlay` so ShapeSdf draw order places them cleanly on top.
+        let pause_resume_btn = spawn_rect(
+            app,
+            PAUSE_RESUME_RECT,
+            14.0,
+            palette.btn_active_fill,
+            palette.btn_active_border,
+            4.0,
+        );
+        let pause_resume_text = spawn_text(
+            app,
+            TextSpec {
+                x: PAUSE_RESUME_RECT.cx,
+                y: palette.baseline_y_single(PAUSE_RESUME_RECT.cy, 34.0),
+                size: 34.0,
+                color: palette.btn_active_text,
+                align: TextAlign::Center,
+                max_width: None,
+                initial: "RESUME",
+                reserve: 16,
+            },
+        );
+        let pause_menu_btn = spawn_rect(
+            app,
+            PAUSE_MENU_RECT,
+            14.0,
+            palette.btn_fill,
+            palette.btn_border,
+            4.0,
+        );
+        let pause_menu_text = spawn_text(
+            app,
+            TextSpec {
+                x: PAUSE_MENU_RECT.cx,
+                y: palette.baseline_y_single(PAUSE_MENU_RECT.cy, 34.0),
                 size: 34.0,
                 color: palette.btn_text,
                 align: TextAlign::Center,
                 max_width: None,
-                initial: "PAUSED\nTAP || TO RESUME",
-                reserve: 36,
+                initial: "MAIN MENU",
+                reserve: 16,
             },
         );
 
@@ -711,6 +767,10 @@ impl GridViewEntities {
             dividers,
             pause_overlay,
             pause_overlay_text,
+            pause_resume_btn,
+            pause_resume_text,
+            pause_menu_btn,
+            pause_menu_text,
             pause_btn,
             pause_text,
             toast_bg,
@@ -746,6 +806,10 @@ impl GridViewEntities {
         }
         set_shape_visible(app, self.pause_overlay, false);
         set_text_alpha(app, self.pause_overlay_text, 0.0);
+        set_shape_visible(app, self.pause_resume_btn, false);
+        set_text_alpha(app, self.pause_resume_text, 0.0);
+        set_shape_visible(app, self.pause_menu_btn, false);
+        set_text_alpha(app, self.pause_menu_text, 0.0);
         set_shape_visible(app, self.pause_btn, false);
         set_text_alpha(app, self.pause_text, 0.0);
         set_shape_visible(app, self.toast_bg, false);
@@ -855,13 +919,44 @@ impl GridViewEntities {
         );
         if let Some(entity) = app.entity(self.pause_overlay_text) {
             if let Ok(mut t) = app.world_mut().world_mut().get::<&mut Transform>(entity) {
-                t.y = palette.baseline_y_multiline(GRID_CENTER_Y, 34.0, 2);
+                t.y = palette.baseline_y_single(560.0, 48.0);
             }
             if let Ok(mut text) = app.world_mut().world_mut().get::<&mut TextMsdf>(entity) {
                 apply_font(&mut text.font, palette.font_ref);
                 text.color = palette.title_text;
                 text.color[3] = if paused { 1.0 } else { 0.0 };
             }
+        }
+        if paused {
+            sync_button_text(
+                app,
+                self.pause_resume_btn,
+                self.pause_resume_text,
+                PAUSE_RESUME_RECT,
+                34.0,
+                palette.btn_active_fill,
+                palette.btn_active_border,
+                palette.btn_active_text,
+                "RESUME",
+                palette,
+            );
+            sync_button_text(
+                app,
+                self.pause_menu_btn,
+                self.pause_menu_text,
+                PAUSE_MENU_RECT,
+                34.0,
+                palette.btn_fill,
+                palette.btn_border,
+                palette.btn_text,
+                "MAIN MENU",
+                palette,
+            );
+        } else {
+            set_shape_visible(app, self.pause_resume_btn, false);
+            set_text_alpha(app, self.pause_resume_text, 0.0);
+            set_shape_visible(app, self.pause_menu_btn, false);
+            set_text_alpha(app, self.pause_menu_text, 0.0);
         }
 
         // Peer & same-digit highlights (disabled when Pure Classic Mode is ON).
@@ -1247,6 +1342,48 @@ impl MenuViewEntities {
                 reserve: 64,
             },
         );
+        let pure_classic_info_btn = spawn_rect(
+            app,
+            PURE_CLASSIC_INFO_RECT,
+            16.0,
+            palette.btn_fill,
+            palette.btn_border,
+            4.0,
+        );
+        let pure_classic_info_text = spawn_text(
+            app,
+            TextSpec {
+                x: PURE_CLASSIC_INFO_RECT.cx,
+                y: palette.baseline_y_single(PURE_CLASSIC_INFO_RECT.cy, 36.0),
+                size: 36.0,
+                color: palette.btn_text,
+                align: TextAlign::Center,
+                max_width: None,
+                initial: "?",
+                reserve: 8,
+            },
+        );
+        let pure_classic_popup_bg = spawn_rect(
+            app,
+            PURE_CLASSIC_POPUP_RECT,
+            14.0,
+            palette.card_fill,
+            palette.btn_active_border,
+            4.0,
+        );
+        let pure_classic_popup_text = spawn_text(
+            app,
+            TextSpec {
+                x: PURE_CLASSIC_POPUP_RECT.cx,
+                y: PURE_CLASSIC_POPUP_RECT.cy - 44.0,
+                size: 24.0,
+                color: palette.btn_text,
+                align: TextAlign::Center,
+                max_width: Some(PURE_CLASSIC_POPUP_RECT.w - 80.0),
+                initial: "",
+                reserve: 192,
+            },
+        );
 
         Self {
             title_text,
@@ -1260,6 +1397,10 @@ impl MenuViewEntities {
             theme_chip_texts,
             toast_bg,
             toast_text,
+            pure_classic_info_btn,
+            pure_classic_info_text,
+            pure_classic_popup_bg,
+            pure_classic_popup_text,
         }
     }
 
@@ -1279,6 +1420,10 @@ impl MenuViewEntities {
         }
         set_shape_visible(app, self.toast_bg, false);
         set_text_alpha(app, self.toast_text, 0.0);
+        set_shape_visible(app, self.pure_classic_info_btn, false);
+        set_text_alpha(app, self.pure_classic_info_text, 0.0);
+        set_shape_visible(app, self.pure_classic_popup_bg, false);
+        set_text_alpha(app, self.pure_classic_popup_text, 0.0);
     }
 
     fn sync(&self, app: &mut GameApp, state: &AppViewState<'_>, palette: &ThemePalette) {
@@ -1610,13 +1755,75 @@ impl MenuViewEntities {
                     palette,
                 );
 
-                sync_menu_toast(
+                let (info_fill, info_border, info_txt_color) = if state.pure_classic_info_open {
+                    (
+                        palette.btn_active_fill,
+                        palette.btn_active_border,
+                        palette.btn_active_text,
+                    )
+                } else {
+                    (palette.btn_fill, palette.btn_border, palette.btn_text)
+                };
+                set_shape_rect_styled(
                     app,
-                    self.toast_bg,
-                    self.toast_text,
-                    state.toast_kind,
-                    palette,
+                    self.pure_classic_info_btn,
+                    PURE_CLASSIC_INFO_RECT,
+                    16.0,
+                    info_fill,
+                    info_border,
+                    4.0,
                 );
+                if let Some(entity) = app.entity(self.pure_classic_info_text) {
+                    if let Ok(mut t) = app.world_mut().world_mut().get::<&mut Transform>(entity) {
+                        t.x = PURE_CLASSIC_INFO_RECT.cx;
+                        t.y = palette.baseline_y_single(PURE_CLASSIC_INFO_RECT.cy, 36.0);
+                    }
+                    if let Ok(mut text) = app.world_mut().world_mut().get::<&mut TextMsdf>(entity) {
+                        apply_font(&mut text.font, palette.font_ref);
+                        text.color = info_txt_color;
+                        text.text.clear();
+                        text.text.push('?');
+                    }
+                }
+
+                if state.pure_classic_info_open {
+                    set_shape_visible(app, self.toast_bg, false);
+                    set_text_alpha(app, self.toast_text, 0.0);
+                    set_shape_rect_styled(
+                        app,
+                        self.pure_classic_popup_bg,
+                        PURE_CLASSIC_POPUP_RECT,
+                        14.0,
+                        palette.card_fill,
+                        palette.btn_active_border,
+                        4.0,
+                    );
+                    if let Some(entity) = app.entity(self.pure_classic_popup_text) {
+                        if let Ok(mut t) = app.world_mut().world_mut().get::<&mut Transform>(entity)
+                        {
+                            t.x = PURE_CLASSIC_POPUP_RECT.cx;
+                            t.y = PURE_CLASSIC_POPUP_RECT.cy - 44.0;
+                        }
+                        if let Ok(mut text) =
+                            app.world_mut().world_mut().get::<&mut TextMsdf>(entity)
+                        {
+                            apply_font(&mut text.font, palette.font_ref);
+                            text.color = palette.btn_text;
+                            text.text.clear();
+                            text.text.push_str(
+                                "PURE CLASSIC MODE\nHides row, column, box, and same-number highlights for raw Nokia-style play.",
+                            );
+                        }
+                    }
+                } else {
+                    sync_menu_toast(
+                        app,
+                        self.toast_bg,
+                        self.toast_text,
+                        state.toast_kind,
+                        palette,
+                    );
+                }
             }
             Screen::Victory => {
                 set_menu_header(

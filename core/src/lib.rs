@@ -3,14 +3,18 @@
 //! This crate is an `rlib` so both the Android `cdylib` and the host
 //! binary link the same code without disabling Fat LTO.
 
+pub mod audio;
 pub mod game;
 pub mod state;
 pub mod ui;
 
 use mp_runtime::prelude::*;
 
+pub use audio::{HapticCue, SfxCue, build_clip_bank, haptic_primitive_for_cue};
 pub use state::{SAVE_KEY, SAVE_MAX_BYTES};
-pub use ui::{apply_loaded_save, on_back_press, on_focus_lost, take_pending_save};
+pub use ui::{
+    apply_loaded_save, on_back_press, on_focus_lost, take_pending_haptics, take_pending_save,
+};
 
 #[derive(Default)]
 pub struct SudokuLegacy;
@@ -22,5 +26,10 @@ impl GamePlugin for SudokuLegacy {
         app.add_fixed_system(FixedStage::Update, ui::process_gameplay_input);
         app.add_fixed_system(FixedStage::Update, ui::tick_gameplay_timers);
         app.add_fixed_system(FixedStage::PostUpdate, ui::sync_gameplay_render);
+        app.add_fixed_system(FixedStage::PostUpdate, ui::flush_gameplay_audio);
+    }
+
+    fn audio_bank(&self) -> Option<Arc<ClipBank>> {
+        Some(audio::build_clip_bank())
     }
 }

@@ -8,6 +8,7 @@ mod android_host {
     use std::sync::Arc;
 
     use mp_android::{AndroidApp, AndroidAssetSource, AndroidPlatform, Game};
+    use mp_audio::AudioHandle;
     use mp_core::FixedClock;
     use mp_platform::{
         AssetSource, AudioFocus, EngineShim, LifecycleEvent, PlatformEvent, StorageReply,
@@ -17,10 +18,11 @@ mod android_host {
     use mp_render_2d::{
         CameraView, Font, QuadBatch, QuadInstance, Renderer2D, Texture2D, fit_viewport,
     };
-    use mp_runtime::{GameApp, TouchEvent};
+    use mp_runtime::{GameApp, GamePlugin, TouchEvent};
     use mp_schema::validate_scene;
     use sudoku_legacy_core::{
-        SAVE_KEY, SAVE_MAX_BYTES, SudokuLegacy, apply_loaded_save, on_back_press, on_focus_lost,
+        HapticCue, SAVE_KEY, SAVE_MAX_BYTES, SudokuLegacy, apply_loaded_save,
+        haptic_primitive_for_cue, on_back_press, on_focus_lost, take_pending_haptics,
         take_pending_save,
     };
 
@@ -36,6 +38,7 @@ mod android_host {
         clock: FixedClock,
         paused: bool,
         audio_focus_held: bool,
+        ducked: bool,
         save_loaded: bool,
         save_buf: [u8; SAVE_MAX_BYTES],
     }
@@ -52,6 +55,12 @@ mod android_host {
             let mut app =
                 GameApp::from_scene_with_source_and_plugin(scene, 42, source, SCENE_PATH, &plugin)
                     .expect("packaged Sudoku Legacy assets load");
+            if let Some(bank) = plugin.audio_bank() {
+                match AudioHandle::new(bank) {
+                    Ok(audio) => app.set_audio(audio),
+                    Err(err) => log::warn!("audio init failed: {err}"),
+                }
+            }
             app.run_ticks(1);
 
             Self {
@@ -64,6 +73,7 @@ mod android_host {
                 clock: FixedClock::new(),
                 paused: true,
                 audio_focus_held: true,
+                ducked: false,
                 save_loaded: false,
                 save_buf: [0u8; SAVE_MAX_BYTES],
             }
@@ -72,6 +82,15 @@ mod android_host {
         fn flush_pending_save(&mut self) {
             if let Some(len) = take_pending_save(&mut self.app, &mut self.save_buf) {
                 self.shim.storage_save(SAVE_KEY, &self.save_buf[..len]);
+            }
+        }
+
+        fn flush_pending_haptics(&mut self) {
+            let mut cues = [HapticCue::InputTap; 8];
+            let count = take_pending_haptics(&mut self.app, &mut cues);
+            for &cue in &cues[..count] {
+                let (primitive, intensity) = haptic_primitive_for_cue(cue);
+                self.shim.haptics().play_primitive(primitive, intensity);
             }
         }
 
@@ -129,6 +148,12 @@ mod android_host {
                         self.shim.storage_read(SAVE_KEY);
                     }
                     self.paused = false;
+                    if self.ducked
+                        && let Some(audio) = self.app.audio_mut()
+                        && let Err(err) = audio.set_master_gain(0.2)
+                    {
+                        log::warn!("audio duck restore failed: {err}");
+                    }
                 }
                 LifecycleEvent::FocusLost
                 | LifecycleEvent::Pause
@@ -148,6 +173,7 @@ mod android_host {
             for _ in 0..steps {
                 self.app.step();
                 self.flush_pending_save();
+                self.flush_pending_haptics();
             }
         }
 
@@ -198,8 +224,39 @@ mod android_host {
         fn on_platform_event(&mut self, event: PlatformEvent) {
             match event {
                 PlatformEvent::AudioFocus(focus) => {
-                    self.audio_focus_held =
-                        matches!(focus, AudioFocus::Gain | AudioFocus::LossTransientCanDuck);
+                    let Some(audio) = self.app.audio_mut() else {
+                        return;
+                    };
+                    match focus {
+                        AudioFocus::Gain => {
+                            self.audio_focus_held = true;
+                            self.ducked = false;
+                            if let Err(err) = audio.set_master_gain(1.0) {
+                                log::warn!("audio gain restore failed: {err}");
+                            }
+                            if !self.paused
+                                && let Err(err) = audio.resume()
+                            {
+                                log::warn!("audio resume after focus gain failed: {err}");
+                            }
+                        }
+                        AudioFocus::LossTransientCanDuck => {
+                            self.audio_focus_held = true;
+                            self.ducked = true;
+                            if let Err(err) = audio.set_master_gain(0.2) {
+                                log::warn!("audio duck failed: {err}");
+                            }
+                        }
+                        AudioFocus::Loss
+                        | AudioFocus::LossTransient
+                        | AudioFocus::LossPermanent => {
+                            self.audio_focus_held = false;
+                            self.ducked = false;
+                            if let Err(err) = audio.pause() {
+                                log::warn!("audio pause on focus loss failed: {err}");
+                            }
+                        }
+                    }
                 }
                 PlatformEvent::StorageEvent(payload) => {
                     if let StorageReply::Value { ref key, ref value } = decode_reply(&payload)
@@ -221,6 +278,10 @@ mod android_host {
 
         fn can_resume_audio(&self) -> bool {
             self.audio_focus_held
+        }
+
+        fn audio_mut(&mut self) -> Option<&mut AudioHandle> {
+            self.app.audio_mut()
         }
     }
 }

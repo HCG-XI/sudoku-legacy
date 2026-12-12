@@ -12,10 +12,13 @@ use mp_runtime::prelude::*;
 use mp_schema::validate_scene;
 use sudoku_legacy_core::game::Difficulty;
 use sudoku_legacy_core::ui::{
-    CHECK_RECT, ERASE_RECT, NOTES_RECT, SETTINGS_BACK_RECT, UNDO_RECT, cell_rect, diff_btn_rect,
-    main_menu_btn_rect, numpad_rect, settings_btn_rect, theme_chip_rect,
+    BACK_RECT, CHECK_RECT, ERASE_RECT, NOTES_RECT, PAUSE_RECT, PAUSE_RESUME_RECT,
+    PURE_CLASSIC_INFO_RECT, PURE_CLASSIC_POPUP_RECT, SETTINGS_BACK_RECT, UNDO_RECT, cell_rect,
+    diff_btn_rect, main_menu_btn_rect, numpad_rect, settings_btn_rect, theme_chip_rect,
 };
-use sudoku_legacy_core::{SAVE_MAX_BYTES, SudokuLegacy, on_focus_lost, take_pending_save};
+use sudoku_legacy_core::{
+    HapticCue, SAVE_MAX_BYTES, SudokuLegacy, on_focus_lost, take_pending_haptics, take_pending_save,
+};
 
 static ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
 
@@ -77,12 +80,15 @@ fn runtime_menu_themes_gameplay_and_autosave_do_not_allocate() {
     ));
     let mut app =
         GameApp::from_scene_with_source_and_plugin(scene, 42, source, scene_path, &plugin).unwrap();
+    app.set_audio(AudioHandle::null(plugin.audio_bank().unwrap()));
 
     let mut quads: Vec<QuadInstance> = Vec::with_capacity(4096);
     let mut save_buf = [0u8; SAVE_MAX_BYTES];
-    // Warm initialization, entity spawning, and quad buffer before counting.
+    let mut haptic_buf = [HapticCue::InputTap; 8];
+    // Warm initialization, entity spawning, audio queue flush, and quad buffer before counting.
     app.run_ticks(2);
     app.quads_into(&mut quads);
+    let _ = take_pending_haptics(&mut app, &mut haptic_buf);
 
     let cell = cell_rect(Difficulty::Normal, 0, 2);
     let n1 = numpad_rect(Difficulty::Normal, 1).unwrap();
@@ -97,7 +103,31 @@ fn runtime_menu_themes_gameplay_and_autosave_do_not_allocate() {
                 main_menu_btn_rect(3).cy,
                 t,
             ), // Settings
+            8 => tap(
+                &mut app,
+                settings_btn_rect(0).cx,
+                settings_btn_rect(0).cy,
+                t,
+            ), // Audio OFF
+            9 => tap(
+                &mut app,
+                settings_btn_rect(0).cx,
+                settings_btn_rect(0).cy,
+                t,
+            ), // Audio ON
             10 => tap(&mut app, theme_chip_rect(1).cx, theme_chip_rect(1).cy, t), // Dark Minimal
+            12 => tap(
+                &mut app,
+                PURE_CLASSIC_INFO_RECT.cx,
+                PURE_CLASSIC_INFO_RECT.cy,
+                t,
+            ), // ? open
+            14 => tap(
+                &mut app,
+                PURE_CLASSIC_POPUP_RECT.cx,
+                PURE_CLASSIC_POPUP_RECT.cy,
+                t,
+            ), // ? dismiss
             15 => tap(&mut app, theme_chip_rect(2).cx, theme_chip_rect(2).cy, t), // Classic Paper
             20 => tap(
                 &mut app,
@@ -122,20 +152,25 @@ fn runtime_menu_themes_gameplay_and_autosave_do_not_allocate() {
             100 => tap(&mut app, CHECK_RECT.cx, CHECK_RECT.cy, t),
             200 => tap(&mut app, UNDO_RECT.cx, UNDO_RECT.cy, t),
             210 => tap(&mut app, ERASE_RECT.cx, ERASE_RECT.cy, t),
-            220 => {
+            220 => tap(&mut app, PAUSE_RECT.cx, PAUSE_RECT.cy, t),
+            230 => tap(&mut app, PAUSE_RESUME_RECT.cx, PAUSE_RESUME_RECT.cy, t),
+            240 => tap(&mut app, PAUSE_RECT.cx, PAUSE_RECT.cy, t),
+            250 => tap(&mut app, BACK_RECT.cx, BACK_RECT.cy, t),
+            260 => {
                 on_focus_lost(&mut app);
                 let _ = take_pending_save(&mut app, &mut save_buf);
             }
             _ => {}
         }
         app.step();
+        let _ = take_pending_haptics(&mut app, &mut haptic_buf);
         app.quads_into(&mut quads);
     }
     let after = ALLOCATIONS.load(Ordering::Relaxed);
     assert_eq!(
         after,
         before,
-        "Runtime menu/theme/gameplay/autosave loop allocated {} time(s)",
+        "Runtime menu/theme/gameplay/audio/autosave loop allocated {} time(s)",
         after - before
     );
     assert!(!quads.is_empty());

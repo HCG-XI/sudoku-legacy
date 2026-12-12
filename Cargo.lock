@@ -2586,6 +2586,7 @@ version = "0.1.0"
 dependencies = [
  "log",
  "mp_android",
+ "mp_audio",
  "mp_core",
  "mp_platform",
  "mp_render",

@@ -32,6 +32,7 @@ mp_schema = { path = "/home/hcg-xii/Projects/MindPalace-The-Open-Game-Engine/cra
 [target.'cfg(target_os = "android")'.dependencies]
 log = "0.4"
 mp_android = { path = "/home/hcg-xii/Projects/MindPalace-The-Open-Game-Engine/crates/mp_android" }
+mp_audio = { path = "/home/hcg-xii/Projects/MindPalace-The-Open-Game-Engine/crates/mp_audio" }
 mp_core = { path = "/home/hcg-xii/Projects/MindPalace-The-Open-Game-Engine/crates/mp_core" }
 mp_platform = { path = "/home/hcg-xii/Projects/MindPalace-The-Open-Game-Engine/crates/mp_platform" }
 mp_render = { path = "/home/hcg-xii/Projects/MindPalace-The-Open-Game-Engine/crates/mp_render" }

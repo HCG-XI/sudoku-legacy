@@ -4,11 +4,11 @@
 
 | Field | Value |
 | ----- | ----- |
-| **Current Phase & Task** | Phase 4 — Audio & Haptics |
-| **Status** | `READY` (Phase 3 complete; awaiting human approval for Phase 4) |
+| **Current Phase & Task** | Phase 5 — Deterministic Endless Mode |
+| **Status** | `READY` (Phase 4 + Settings `?` / Pause UX fixes complete; awaiting human approval for Phase 5) |
 | **Last Active Agent** | Antigravity |
-| **Last Verified Command** | `cargo fmt --all` (`0`), `cargo test --workspace` (`14 passed, 0 failed`, incl. 9x9->6x6->9x9 numpad regression, save_v1 round-trip, & 0 heap allocs), `cargo clippy --workspace --all-targets -- -D warnings` (`0`), `/home/hcg-xii/.cargo/bin/mp validate` (all 6 scenes `ok`), `/home/hcg-xii/.cargo/bin/mp sim --ticks 600 --json .` (`ok`, `state_hash: 9082fcfa15e94d9e`), `/home/hcg-xii/.cargo/bin/mp snap` (`/tmp/sudoku_theme_{nokia,dark,paper}.png` & `/tmp/sudoku_menu.png` `ok`) |
-| **Exact Next Action** | Start Phase 4: add procedural/lightweight audio assets (`assets/audio/`) for retro beeps, modern soft clicks, and win jingle, implement theme-aware SFX playback, Mute toggle, and Android haptic primitives (input tap + double-pulse Check error) in `core/src/audio/mod.rs`, and wire `AudioFocus` pause/resume cleanly with `AndroidSudokuHost` + `SudokuLegacy::audio_bank`. |
+| **Last Verified Command** | `cargo fmt --all` (`0`), `cargo test --workspace` (`20 passed, 0 failed`, incl. 18 unit tests + `zero_allocation` + `zero_allocation_runtime` with `AudioHandle::null`), `cargo clippy --workspace --all-targets -- -D warnings` (`0`), `cargo check --workspace` (`0`), `/home/hcg-xii/.cargo/bin/mp validate` (all 6 scenes `ok`), `/home/hcg-xii/.cargo/bin/mp sim --ticks 600 --json .` (`ok`, `state_hash: c769e88ccd373af4`), `/home/hcg-xii/.cargo/bin/mp snap --scene scenes/main.scene.json --json --out /tmp/sudoku_phase4_menu.png` (`ok`), `/home/hcg-xii/.cargo/bin/mp preview .` (ran cleanly on Wayland) |
+| **Exact Next Action** | Start Phase 5: implement deterministic 9x9 Hard+ Endless generator (`core/src/game/endless.rs`) using MindPalace `DeterministicRng` (`Xoshiro256++`), enforce 300/300 unlock gate & Endless launch in Difficulty Select UI, and implement canonical `state_hash` verification over completed Endless runs. |
 
 ## 2. Multi-Agent Rules & Handoff Protocol
 
@@ -122,9 +122,9 @@ sudoku_legacy/
 
 ### Phase 4: Audio & Haptics
 
-- [ ] Add lightweight audio assets (`assets/audio/`) for retro beeps, modern soft clicks, and win jingle.
-- [ ] Implement theme-aware SFX playback, Mute toggle, and Android haptic feedback (input tap + double-pulse Check error) in `core/src/audio/mod.rs`.
-- [ ] Ensure `AudioFocus` pause/resume integrates cleanly with MindPalace lifecycle.
+- [x] Add lightweight audio assets (`assets/audio/`) for retro beeps, modern soft clicks, and win jingle.
+- [x] Implement theme-aware SFX playback, Mute toggle, and Android haptic feedback (input tap + double-pulse Check error) in `core/src/audio/mod.rs`.
+- [x] Ensure `AudioFocus` pause/resume integrates cleanly with MindPalace lifecycle.
 - **Verification Gate:**
   - Commands: `cargo check` and `mp preview .`
   - Pass Criteria: Audio plays/mutes cleanly per theme with zero hot-loop allocations.
@@ -158,3 +158,4 @@ sudoku_legacy/
 | 3 | Antigravity | Phase 1 — Core Sudoku Logic & 300-Puzzle Dataset | `Cargo.toml`, `PLAN.md`, `assets/puzzles/pack_v1.bin`, `core/src/lib.rs`, `core/src/game/{mod.rs,board.rs,rules.rs,dataset.rs,tests.rs}`, `core/examples/gen_pack.rs`, `core/tests/zero_allocation.rs` | `cargo test --workspace` (`8 passed, 0 failed`, 300/300 unique solutions + 0 heap allocs), `cargo clippy --workspace --all-targets -- -D warnings` (`0`), `mp validate . --json` (`ok`) | Moved `mp_player_host` under Android target deps in `Cargo.toml` to fix host unused-dependency clippy failure; generated `pack_v1.bin` (`39,608` B) deterministically via `DeterministicRng` (`112.14ms`). |
 | 4 | Antigravity | Phase 2 — 2D Grid Rendering, Touch Input & Gameplay Controls | `ENGINE_FEEDBACK.md`, `PLAN.md`, `core/Cargo.toml`, `core/src/lib.rs`, `core/src/ui/{mod.rs,grid_view.rs,screens.rs,tests.rs}`, `core/tests/zero_allocation_runtime.rs`, `assets/fonts/silkscreen.msdf.{json,rgba}`, `assets/fonts/OFL.txt`, `scenes/{main,snap_6x6,snap_9x9}.scene.json` | `cargo test --workspace` (`11 passed, 0 failed`, 0 runtime heap allocs), `cargo clippy --workspace --all-targets -- -D warnings` (`0`), `mp validate` (`ok`), `mp snap` (`/tmp/sudoku_6x6.png` & `/tmp/sudoku_9x9.png` visually verified), `mp preview .` (launched cleanly) | Baked `Silkscreen-Regular.ttf` MSDF font via `mp bake font`; added `mp_schema` to `core/Cargo.toml` and logged prelude gap in `ENGINE_FEEDBACK.md`. |
 | 5 | Antigravity | Phase 3 — Bug Fix + Screen Flow, Themes, Auto-Save & Android Lifecycle | `Cargo.toml`, `ENGINE_FEEDBACK.md`, `PLAN.md`, `src/lib.rs`, `assets/fonts/sans.msdf.{json,rgba}`, `core/src/lib.rs`, `core/src/game/board.rs`, `core/src/state/{mod.rs,screen.rs,stats.rs,save.rs}`, `core/src/ui/{mod.rs,theme.rs,grid_view.rs,screens.rs,tests.rs}`, `core/tests/zero_allocation_runtime.rs`, `scenes/*.scene.json` | `cargo test --workspace` (`14 passed, 0 failed`, 0 runtime heap allocs), `cargo clippy --workspace --all-targets -- -D warnings` (`0`), `mp validate` (6 scenes `ok`), `mp sim --ticks 600 --json .` (`ok`), `mp snap` (`/tmp/sudoku_theme_{nokia,dark,paper}.png` & `/tmp/sudoku_menu.png` visually verified) | Fixed `9x9->6x6->9x9` numpad `7..9` label bug; baked `LiberationSans-Bold` (`sans.msdf`) for Dark/Paper themes; replaced `PlayerHost` in `src/lib.rs` with `AndroidSudokuHost` (logged template gap in `ENGINE_FEEDBACK.md`). |
+| 6 | Antigravity | Pre-Phase 4 UX Tweaks + Phase 4 — Audio & Haptics | `Cargo.toml`, `PLAN.md`, `src/lib.rs`, `assets/audio/{retro_beep,soft_click,check_error,win_jingle}.wav`, `core/examples/gen_audio.rs`, `core/src/lib.rs`, `core/src/audio/mod.rs`, `core/src/ui/{mod.rs,grid_view.rs,screens.rs,tests.rs}`, `core/tests/zero_allocation_runtime.rs` | `cargo fmt --all`, `cargo test --workspace` (`20 passed, 0 failed`, 0 runtime heap allocs with audio/haptics active), `cargo clippy --workspace --all-targets -- -D warnings` (`0`), `cargo check --workspace` (`0`), `mp validate` (6 scenes `ok`), `mp sim --ticks 600 --json .` (`ok`, `c769e88ccd373af4`), `mp snap` (`ok`), `mp preview .` (clean runtime) | Added `?` Pure Classic info popup in Settings; kept `BACK` active while paused + added Pause overlay `RESUME`/`MAIN MENU` buttons; generated 4 deterministic WAVs (~68 KB); wired theme-aware SFX, `AudioBus::Sfx` mute toggle, input tap & double-pulse Check error haptics, `AudioHandle`, and Android `AudioFocus` Gain/Duck/Loss. |

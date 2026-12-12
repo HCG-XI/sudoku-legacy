@@ -6,14 +6,16 @@ use mp_runtime::GameApp;
 use mp_runtime::prelude::*;
 use mp_schema::{TextMsdf, validate_scene};
 
-use crate::SudokuLegacy;
+use crate::audio::{ERROR_HAPTIC_GAP_TICKS, HapticCue};
 use crate::game::{Difficulty, PUZZLES_PER_DIFFICULTY};
 use crate::state::{SAVE_ENCODED_LEN, SAVE_MAX_BYTES, SaveCodecError, SaveData, Screen};
 use crate::ui::theme::{MODERN_FONT_REF, PIXEL_FONT_REF, ThemeId};
+use crate::{SudokuLegacy, take_pending_haptics};
 
 use super::{
     BACK_RECT, CHECK_RECT, ERASE_RECT, ERROR_FLASH_TICKS, GameplayState, MENU_BACK_RECT,
-    NOTES_RECT, PAUSE_RECT, SETTINGS_BACK_RECT, TOAST_TICKS, ToastKind, UNDO_RECT, UiAction,
+    NOTES_RECT, PAUSE_MENU_RECT, PAUSE_RECT, PAUSE_RESUME_RECT, PURE_CLASSIC_INFO_RECT,
+    PURE_CLASSIC_POPUP_RECT, SETTINGS_BACK_RECT, TOAST_TICKS, ToastKind, UNDO_RECT, UiAction,
     VICTORY_NEXT_RECT, apply_loaded_save, cell_rect, diff_btn_rect, hit_test, hit_test_screen,
     main_menu_btn_rect, numpad_rect, on_back_press, on_focus_lost, settings_btn_rect,
     take_pending_save, theme_chip_rect,
@@ -474,4 +476,251 @@ fn save_v1_round_trip_corruption_and_restart_persistence() {
     drop(state2);
     assert!(on_back_press(&mut app2));
     assert!(!on_back_press(&mut app2));
+}
+
+#[test]
+fn settings_pure_classic_info_button_toggles_and_dismisses() {
+    let mut app = build_test_app();
+    tap(
+        &mut app,
+        main_menu_btn_rect(3).cx,
+        main_menu_btn_rect(3).cy,
+        1,
+    );
+
+    // Open popup via `?`.
+    tap(
+        &mut app,
+        PURE_CLASSIC_INFO_RECT.cx,
+        PURE_CLASSIC_INFO_RECT.cy,
+        2,
+    );
+    {
+        let dir = app
+            .find_named("director")
+            .and_then(|id| app.entity(id))
+            .unwrap();
+        let state = app.world().world().get::<&GameplayState>(dir).unwrap();
+        assert!(state.pure_classic_info_open);
+        let popup_text_id = state.entities.unwrap().menu.pure_classic_popup_text;
+        drop(state);
+        let e = app.entity(popup_text_id).unwrap();
+        let txt = app.world().world().get::<&TextMsdf>(e).unwrap();
+        assert!(txt.color[3] > 0.9);
+        assert!(txt.text.contains("PURE CLASSIC MODE"));
+    }
+
+    // Dismiss by tapping popup.
+    tap(
+        &mut app,
+        PURE_CLASSIC_POPUP_RECT.cx,
+        PURE_CLASSIC_POPUP_RECT.cy,
+        3,
+    );
+    {
+        let dir = app
+            .find_named("director")
+            .and_then(|id| app.entity(id))
+            .unwrap();
+        let state = app.world().world().get::<&GameplayState>(dir).unwrap();
+        assert!(!state.pure_classic_info_open);
+    }
+
+    // Open again via `?`, then navigating back resets it cleanly.
+    tap(
+        &mut app,
+        PURE_CLASSIC_INFO_RECT.cx,
+        PURE_CLASSIC_INFO_RECT.cy,
+        4,
+    );
+    tap(&mut app, SETTINGS_BACK_RECT.cx, SETTINGS_BACK_RECT.cy, 5);
+    let dir = app
+        .find_named("director")
+        .and_then(|id| app.entity(id))
+        .unwrap();
+    let state = app.world().world().get::<&GameplayState>(dir).unwrap();
+    assert_eq!(state.screen, Screen::MainMenu);
+    assert!(!state.pure_classic_info_open);
+}
+
+#[test]
+fn paused_gameplay_allows_back_and_overlay_resume_and_main_menu() {
+    let mut app = build_test_app();
+    // Play New -> Normal 9x9.
+    tap(
+        &mut app,
+        main_menu_btn_rect(1).cx,
+        main_menu_btn_rect(1).cy,
+        1,
+    );
+    tap(&mut app, diff_btn_rect(1).cx, diff_btn_rect(1).cy, 2);
+
+    // Run 90 ticks so elapsed timer reaches 1s.
+    app.run_ticks(90);
+
+    // Pause.
+    tap(&mut app, PAUSE_RECT.cx, PAUSE_RECT.cy, 100);
+    let (elapsed_at_pause, pause_resume_id, pause_menu_id) = {
+        let dir = app
+            .find_named("director")
+            .and_then(|id| app.entity(id))
+            .unwrap();
+        let state = app.world().world().get::<&GameplayState>(dir).unwrap();
+        assert!(state.paused);
+        assert!(state.elapsed_ticks >= 90);
+        let entities = state.entities.unwrap();
+        (
+            state.elapsed_ticks,
+            entities.grid.pause_resume_btn,
+            entities.grid.pause_menu_btn,
+        )
+    };
+    assert!(pause_resume_id.0 > 0);
+    assert!(pause_menu_id.0 > pause_resume_id.0);
+
+    // While paused, grid/tools remain blocked, while BACK / RESUME / MAIN MENU are active.
+    assert_eq!(
+        hit_test(Difficulty::Normal, true, UNDO_RECT.cx, UNDO_RECT.cy),
+        None
+    );
+    assert_eq!(
+        hit_test(Difficulty::Normal, true, BACK_RECT.cx, BACK_RECT.cy),
+        Some(UiAction::Back)
+    );
+    assert_eq!(
+        hit_test(
+            Difficulty::Normal,
+            true,
+            PAUSE_RESUME_RECT.cx,
+            PAUSE_RESUME_RECT.cy
+        ),
+        Some(UiAction::PauseResume)
+    );
+    assert_eq!(
+        hit_test(
+            Difficulty::Normal,
+            true,
+            PAUSE_MENU_RECT.cx,
+            PAUSE_MENU_RECT.cy
+        ),
+        Some(UiAction::PauseMainMenu)
+    );
+
+    // Tap RESUME on Pause overlay -> resumes without resetting timer.
+    tap(&mut app, PAUSE_RESUME_RECT.cx, PAUSE_RESUME_RECT.cy, 105);
+    {
+        let dir = app
+            .find_named("director")
+            .and_then(|id| app.entity(id))
+            .unwrap();
+        let state = app.world().world().get::<&GameplayState>(dir).unwrap();
+        assert!(!state.paused);
+        assert!(state.elapsed_ticks >= elapsed_at_pause);
+    }
+
+    // Pause again, tap MAIN MENU on Pause overlay -> returns to MainMenu & saves slot.
+    tap(&mut app, PAUSE_RECT.cx, PAUSE_RECT.cy, 110);
+    tap(&mut app, PAUSE_MENU_RECT.cx, PAUSE_MENU_RECT.cy, 112);
+    {
+        let dir = app
+            .find_named("director")
+            .and_then(|id| app.entity(id))
+            .unwrap();
+        let state = app.world().world().get::<&GameplayState>(dir).unwrap();
+        assert_eq!(state.screen, Screen::MainMenu);
+        assert!(!state.paused);
+        assert!(state.save.slot_in_progress(Difficulty::Normal));
+    }
+
+    // Resume via Continue, pause again, and exit via Action Bar BACK while paused.
+    tap(
+        &mut app,
+        main_menu_btn_rect(0).cx,
+        main_menu_btn_rect(0).cy,
+        120,
+    );
+    tap(&mut app, diff_btn_rect(1).cx, diff_btn_rect(1).cy, 122);
+    tap(&mut app, PAUSE_RECT.cx, PAUSE_RECT.cy, 124);
+    let mut buf = [0u8; SAVE_MAX_BYTES];
+    let _ = take_pending_save(&mut app, &mut buf);
+    tap(&mut app, BACK_RECT.cx, BACK_RECT.cy, 126);
+    {
+        let dir = app
+            .find_named("director")
+            .and_then(|id| app.entity(id))
+            .unwrap();
+        let state = app.world().world().get::<&GameplayState>(dir).unwrap();
+        assert_eq!(state.screen, Screen::MainMenu);
+        assert!(!state.paused);
+    }
+    assert!(take_pending_save(&mut app, &mut buf).is_some());
+}
+
+#[test]
+fn audio_haptics_mute_and_error_double_pulse_runtime() {
+    let mut app = build_test_app();
+    let bank = SudokuLegacy.audio_bank().unwrap();
+    app.set_audio(AudioHandle::null(bank));
+
+    // Start Normal 9x9, clear initial haptic queue.
+    tap(
+        &mut app,
+        main_menu_btn_rect(1).cx,
+        main_menu_btn_rect(1).cy,
+        1,
+    );
+    tap(&mut app, diff_btn_rect(1).cx, diff_btn_rect(1).cy, 2);
+    let mut haptics = [HapticCue::InputTap; 8];
+    assert!(take_pending_haptics(&mut app, &mut haptics) > 0);
+
+    // Pick an editable cell, place a wrong digit, press Check -> double-pulse haptic.
+    let (wrong_idx, wrong_digit) = {
+        let dir = app
+            .find_named("director")
+            .and_then(|id| app.entity(id))
+            .unwrap();
+        let state = app.world().world().get::<&GameplayState>(dir).unwrap();
+        let idx = (0..state.session.board.cell_count())
+            .find(|&i| !state.session.board.is_given(i))
+            .unwrap();
+        let sol = state.session.board.solution[idx];
+        (idx, if sol == 9 { 1 } else { sol + 1 })
+    };
+    let (r, c) = (wrong_idx / 9, wrong_idx % 9);
+    let cell = cell_rect(Difficulty::Normal, r, c);
+    tap(&mut app, cell.cx, cell.cy, 10);
+    let n = numpad_rect(Difficulty::Normal, wrong_digit).unwrap();
+    tap(&mut app, n.cx, n.cy, 11);
+    let _ = take_pending_haptics(&mut app, &mut haptics);
+
+    tap(&mut app, CHECK_RECT.cx, CHECK_RECT.cy, 12);
+    assert_eq!(take_pending_haptics(&mut app, &mut haptics), 1);
+    assert_eq!(haptics[0], HapticCue::ErrorPulse);
+
+    // Note: `tap()` already runs one `FixedStage::Update` tick, decrementing from 7 to 6.
+    for _ in 0..(ERROR_HAPTIC_GAP_TICKS - 2) {
+        app.step();
+        assert_eq!(take_pending_haptics(&mut app, &mut haptics), 0);
+    }
+    app.step();
+    assert_eq!(take_pending_haptics(&mut app, &mut haptics), 1);
+    assert_eq!(haptics[0], HapticCue::ErrorPulse);
+
+    // Disabling Haptics suppresses emitted haptic cues cleanly.
+    tap(&mut app, BACK_RECT.cx, BACK_RECT.cy, 20);
+    tap(
+        &mut app,
+        main_menu_btn_rect(3).cx,
+        main_menu_btn_rect(3).cy,
+        21,
+    );
+    let _ = take_pending_haptics(&mut app, &mut haptics);
+    tap(
+        &mut app,
+        settings_btn_rect(1).cx,
+        settings_btn_rect(1).cy,
+        22,
+    ); // Haptics OFF
+    tap(&mut app, theme_chip_rect(1).cx, theme_chip_rect(1).cy, 23);
+    assert_eq!(take_pending_haptics(&mut app, &mut haptics), 0);
 }

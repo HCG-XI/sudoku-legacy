@@ -3,11 +3,13 @@
 use mp_runtime::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use crate::audio::{self, AudioHapticQueue, HapticCue, SfxCue};
 use crate::game::{CheckResult, Difficulty, PUZZLES_PER_DIFFICULTY, PuzzleSession, load_board};
 use crate::state::{SAVE_MAX_BYTES, SaveData, Screen, VictoryInfo};
 use crate::ui::grid_view::{
     AllViewEntities, AppViewState, BACK_RECT, CHECK_RECT, ERASE_RECT, GRID_LEFT, GRID_SIDE,
-    GRID_TOP, MENU_BACK_RECT, NOTES_RECT, PAUSE_RECT, SETTINGS_BACK_RECT, ToastKind, UNDO_RECT,
+    GRID_TOP, MENU_BACK_RECT, NOTES_RECT, PAUSE_MENU_RECT, PAUSE_RECT, PAUSE_RESUME_RECT,
+    PURE_CLASSIC_INFO_RECT, PURE_CLASSIC_POPUP_RECT, SETTINGS_BACK_RECT, ToastKind, UNDO_RECT,
     VICTORY_MENU_RECT, VICTORY_NEXT_RECT, diff_btn_rect, main_menu_btn_rect, numpad_rect,
     settings_btn_rect, theme_chip_rect,
 };
@@ -37,6 +39,8 @@ pub enum UiAction {
     ToggleHaptics,
     SetTheme(ThemeId),
     TogglePureClassic,
+    TogglePureClassicInfo,
+    DismissPureClassicInfo,
     SettingsLeaderboard,
     SettingsAchievements,
     SettingsWatchAd,
@@ -51,6 +55,8 @@ pub enum UiAction {
     Check,
     Back,
     Pause,
+    PauseResume,
+    PauseMainMenu,
     Undo,
     Erase,
     ToggleNotes,
@@ -88,6 +94,8 @@ pub struct GameplayState {
     pub toast_ticks: u16,
     pub toast_kind: ToastKind,
     pub victory_info: Option<VictoryInfo>,
+    pub pure_classic_info_open: bool,
+    pub audio_haptics: AudioHapticQueue,
     pub entities: Option<AllViewEntities>,
     pub visual_dirty: bool,
     pub displayed_secs: u64,
@@ -113,6 +121,8 @@ impl GameplayState {
             toast_ticks: 0,
             toast_kind: ToastKind::None,
             victory_info: None,
+            pure_classic_info_open: false,
+            audio_haptics: AudioHapticQueue::new(),
             entities: None,
             visual_dirty: true,
             displayed_secs: 0,
@@ -149,10 +159,13 @@ impl GameplayState {
         match self.screen {
             Screen::MainMenu => false,
             Screen::DifficultySelect { .. } | Screen::HowToPlay | Screen::Settings => {
+                self.pure_classic_info_open = false;
                 self.toast_kind = ToastKind::None;
                 self.toast_ticks = 0;
                 self.screen = Screen::MainMenu;
                 self.visual_dirty = true;
+                self.audio_haptics.push_sfx(SfxCue::Input);
+                self.audio_haptics.push_input_tap();
                 true
             }
             Screen::Gameplay => {
@@ -172,6 +185,7 @@ impl GameplayState {
             return false;
         };
         self.save = decoded;
+        self.audio_haptics.mark_mute_dirty();
         self.visual_dirty = true;
         true
     }
@@ -204,6 +218,8 @@ impl GameplayState {
                             continue_only: true,
                         };
                         self.visual_dirty = true;
+                        self.audio_haptics.push_sfx(SfxCue::Input);
+                        self.audio_haptics.push_input_tap();
                     }
                 }
                 UiAction::MenuPlayNew => {
@@ -211,16 +227,23 @@ impl GameplayState {
                         continue_only: false,
                     };
                     self.visual_dirty = true;
+                    self.audio_haptics.push_sfx(SfxCue::Input);
+                    self.audio_haptics.push_input_tap();
                 }
                 UiAction::MenuHowTo => {
                     self.screen = Screen::HowToPlay;
                     self.visual_dirty = true;
+                    self.audio_haptics.push_sfx(SfxCue::Input);
+                    self.audio_haptics.push_input_tap();
                 }
                 UiAction::MenuSettings => {
+                    self.pure_classic_info_open = false;
                     self.toast_kind = ToastKind::None;
                     self.toast_ticks = 0;
                     self.screen = Screen::Settings;
                     self.visual_dirty = true;
+                    self.audio_haptics.push_sfx(SfxCue::Input);
+                    self.audio_haptics.push_input_tap();
                 }
                 _ => {}
             },
@@ -228,6 +251,8 @@ impl GameplayState {
                 UiAction::NavigateBack => {
                     self.screen = Screen::MainMenu;
                     self.visual_dirty = true;
+                    self.audio_haptics.push_sfx(SfxCue::Input);
+                    self.audio_haptics.push_input_tap();
                 }
                 UiAction::SelectDifficulty(diff) => {
                     if continue_only {
@@ -244,6 +269,8 @@ impl GameplayState {
                             self.victory_info = None;
                             self.screen = Screen::Gameplay;
                             self.visual_dirty = true;
+                            self.audio_haptics.push_sfx(SfxCue::Input);
+                            self.audio_haptics.push_input_tap();
                         }
                     } else if diff == Difficulty::Endless {
                         if self.save.progress.is_endless_unlocked() {
@@ -251,10 +278,14 @@ impl GameplayState {
                             self.toast_kind = ToastKind::ComingSoon("ENDLESS IN PHASE 5");
                             self.toast_ticks = TOAST_TICKS;
                             self.visual_dirty = true;
+                            self.audio_haptics.push_sfx(SfxCue::Input);
+                            self.audio_haptics.push_input_tap();
                         }
                     } else {
                         let next_idx = self.save.progress.next_uncleared_index(diff);
                         self.load_new_puzzle(diff, next_idx);
+                        self.audio_haptics.push_sfx(SfxCue::Input);
+                        self.audio_haptics.push_input_tap();
                     }
                 }
                 _ => {}
@@ -263,48 +294,93 @@ impl GameplayState {
                 if action == UiAction::NavigateBack {
                     self.screen = Screen::MainMenu;
                     self.visual_dirty = true;
+                    self.audio_haptics.push_sfx(SfxCue::Input);
+                    self.audio_haptics.push_input_tap();
                 }
             }
             Screen::Settings => match action {
                 UiAction::ToggleAudio => {
                     self.save.settings.audio_enabled = !self.save.settings.audio_enabled;
+                    self.audio_haptics.mark_mute_dirty();
+                    if self.save.settings.audio_enabled {
+                        self.audio_haptics.push_sfx(SfxCue::Input);
+                    }
+                    self.audio_haptics.push_input_tap();
                     self.visual_dirty = true;
                     self.encode_pending_save();
                 }
                 UiAction::ToggleHaptics => {
                     self.save.settings.haptics_enabled = !self.save.settings.haptics_enabled;
+                    self.audio_haptics.push_sfx(SfxCue::Input);
+                    if self.save.settings.haptics_enabled {
+                        self.audio_haptics.push_input_tap();
+                    }
                     self.visual_dirty = true;
                     self.encode_pending_save();
                 }
                 UiAction::SetTheme(theme) => {
                     self.save.settings.theme = theme;
+                    self.audio_haptics.push_sfx(SfxCue::Input);
+                    self.audio_haptics.push_input_tap();
                     self.visual_dirty = true;
                     self.encode_pending_save();
                 }
                 UiAction::TogglePureClassic => {
                     self.save.settings.pure_classic = !self.save.settings.pure_classic;
+                    self.audio_haptics.push_sfx(SfxCue::Input);
+                    self.audio_haptics.push_input_tap();
                     self.visual_dirty = true;
                     self.encode_pending_save();
                 }
+                UiAction::TogglePureClassicInfo => {
+                    self.pure_classic_info_open = !self.pure_classic_info_open;
+                    if self.pure_classic_info_open {
+                        self.toast_kind = ToastKind::None;
+                        self.toast_ticks = 0;
+                    }
+                    self.audio_haptics.push_sfx(SfxCue::Input);
+                    self.audio_haptics.push_input_tap();
+                    self.visual_dirty = true;
+                }
+                UiAction::DismissPureClassicInfo => {
+                    if self.pure_classic_info_open {
+                        self.pure_classic_info_open = false;
+                        self.audio_haptics.push_sfx(SfxCue::Input);
+                        self.audio_haptics.push_input_tap();
+                        self.visual_dirty = true;
+                    }
+                }
                 UiAction::SettingsLeaderboard => {
+                    self.pure_classic_info_open = false;
                     self.toast_kind = ToastKind::ComingSoon("PLAY GAMES IN PHASE 6");
                     self.toast_ticks = TOAST_TICKS;
+                    self.audio_haptics.push_sfx(SfxCue::Input);
+                    self.audio_haptics.push_input_tap();
                     self.visual_dirty = true;
                 }
                 UiAction::SettingsAchievements => {
+                    self.pure_classic_info_open = false;
                     self.toast_kind = ToastKind::ComingSoon("ACHIEVEMENTS IN PHASE 6");
                     self.toast_ticks = TOAST_TICKS;
+                    self.audio_haptics.push_sfx(SfxCue::Input);
+                    self.audio_haptics.push_input_tap();
                     self.visual_dirty = true;
                 }
                 UiAction::SettingsWatchAd => {
+                    self.pure_classic_info_open = false;
                     self.toast_kind = ToastKind::ComingSoon("ADMOB IN PHASE 6");
                     self.toast_ticks = TOAST_TICKS;
+                    self.audio_haptics.push_sfx(SfxCue::Input);
+                    self.audio_haptics.push_input_tap();
                     self.visual_dirty = true;
                 }
                 UiAction::NavigateBack => {
+                    self.pure_classic_info_open = false;
                     self.toast_kind = ToastKind::None;
                     self.toast_ticks = 0;
                     self.screen = Screen::MainMenu;
+                    self.audio_haptics.push_sfx(SfxCue::Input);
+                    self.audio_haptics.push_input_tap();
                     self.visual_dirty = true;
                 }
                 _ => {}
@@ -324,18 +400,30 @@ impl GameplayState {
                         self.save.progress.next_uncleared_index(diff)
                     };
                     self.load_new_puzzle(diff, next_idx);
+                    self.audio_haptics.push_sfx(SfxCue::Input);
+                    self.audio_haptics.push_input_tap();
                 }
                 UiAction::VictoryMenu => {
                     self.victory_info = None;
                     self.toast_kind = ToastKind::None;
                     self.toast_ticks = 0;
                     self.screen = Screen::MainMenu;
+                    self.audio_haptics.push_sfx(SfxCue::Input);
+                    self.audio_haptics.push_input_tap();
                     self.visual_dirty = true;
                 }
                 _ => {}
             },
             Screen::Gameplay => {
-                if self.paused && action != UiAction::Pause {
+                if self.paused
+                    && !matches!(
+                        action,
+                        UiAction::Pause
+                            | UiAction::PauseResume
+                            | UiAction::PauseMainMenu
+                            | UiAction::Back
+                    )
+                {
                     return;
                 }
                 match action {
@@ -349,16 +437,30 @@ impl GameplayState {
                             self.toast_kind = ToastKind::None;
                             self.toast_ticks = 0;
                         }
+                        self.audio_haptics.push_sfx(SfxCue::Input);
+                        self.audio_haptics.push_input_tap();
+                        self.visual_dirty = true;
+                    }
+                    UiAction::PauseResume => {
+                        self.paused = false;
+                        self.toast_kind = ToastKind::None;
+                        self.toast_ticks = 0;
+                        self.audio_haptics.push_sfx(SfxCue::Input);
+                        self.audio_haptics.push_input_tap();
                         self.visual_dirty = true;
                     }
                     UiAction::SelectCell(idx) => {
                         if idx < self.session.board.cell_count() {
                             self.selected_cell = Some(idx);
+                            self.audio_haptics.push_sfx(SfxCue::Input);
+                            self.audio_haptics.push_input_tap();
                             self.visual_dirty = true;
                         }
                     }
                     UiAction::ToggleNotes => {
                         self.notes_mode = !self.notes_mode;
+                        self.audio_haptics.push_sfx(SfxCue::Input);
+                        self.audio_haptics.push_input_tap();
                         self.visual_dirty = true;
                     }
                     UiAction::PressDigit(digit) => {
@@ -369,6 +471,8 @@ impl GameplayState {
                                 self.session.set_digit(idx, digit)
                             };
                             if changed {
+                                self.audio_haptics.push_sfx(SfxCue::Input);
+                                self.audio_haptics.push_input_tap();
                                 self.visual_dirty = true;
                                 self.encode_pending_save();
                             }
@@ -378,12 +482,16 @@ impl GameplayState {
                         if let Some(idx) = self.selected_cell
                             && self.session.erase_cell(idx)
                         {
+                            self.audio_haptics.push_sfx(SfxCue::Input);
+                            self.audio_haptics.push_input_tap();
                             self.visual_dirty = true;
                             self.encode_pending_save();
                         }
                     }
                     UiAction::Undo => {
                         if self.session.undo() {
+                            self.audio_haptics.push_sfx(SfxCue::Input);
+                            self.audio_haptics.push_input_tap();
                             self.visual_dirty = true;
                             self.encode_pending_save();
                         }
@@ -394,12 +502,16 @@ impl GameplayState {
                                 self.error_flash_ticks = ERROR_FLASH_TICKS;
                                 self.toast_kind = ToastKind::Errors(wrong_count);
                                 self.toast_ticks = TOAST_TICKS;
+                                self.audio_haptics.push_sfx(SfxCue::CheckError);
+                                self.audio_haptics.push_error_double_pulse();
                                 self.encode_pending_save();
                             }
                             CheckResult::ValidIncomplete => {
                                 self.error_flash_ticks = 0;
                                 self.toast_kind = ToastKind::ValidIncomplete;
                                 self.toast_ticks = TOAST_TICKS;
+                                self.audio_haptics.push_sfx(SfxCue::Input);
+                                self.audio_haptics.push_input_tap();
                                 self.encode_pending_save();
                             }
                             CheckResult::Won => {
@@ -414,17 +526,21 @@ impl GameplayState {
                                 self.toast_kind = ToastKind::None;
                                 self.toast_ticks = 0;
                                 self.screen = Screen::Victory;
+                                self.audio_haptics.push_sfx(SfxCue::Win);
+                                self.audio_haptics.push_input_tap();
                                 self.encode_pending_save();
                             }
                         }
                         self.visual_dirty = true;
                     }
-                    UiAction::Back => {
+                    UiAction::Back | UiAction::PauseMainMenu => {
                         self.encode_pending_save();
                         self.paused = false;
                         self.toast_kind = ToastKind::None;
                         self.toast_ticks = 0;
                         self.screen = Screen::MainMenu;
+                        self.audio_haptics.push_sfx(SfxCue::Input);
+                        self.audio_haptics.push_input_tap();
                         self.visual_dirty = true;
                     }
                     _ => {}
@@ -457,6 +573,7 @@ impl GameplayState {
                 self.visual_dirty = true;
             }
         }
+        self.audio_haptics.tick();
     }
 
     fn to_snapshot(&self) -> GameplaySnapshot {
@@ -573,6 +690,12 @@ pub fn hit_test_screen(
             if settings_btn_rect(2).contains(x, y) {
                 return Some(UiAction::TogglePureClassic);
             }
+            if PURE_CLASSIC_INFO_RECT.contains(x, y) {
+                return Some(UiAction::TogglePureClassicInfo);
+            }
+            if PURE_CLASSIC_POPUP_RECT.contains(x, y) {
+                return Some(UiAction::DismissPureClassicInfo);
+            }
             if settings_btn_rect(3).contains(x, y) {
                 return Some(UiAction::SettingsLeaderboard);
             }
@@ -605,7 +728,16 @@ pub fn hit_test(difficulty: Difficulty, paused: bool, x: f32, y: f32) -> Option<
     if PAUSE_RECT.contains(x, y) {
         return Some(UiAction::Pause);
     }
+    if BACK_RECT.contains(x, y) {
+        return Some(UiAction::Back);
+    }
     if paused {
+        if PAUSE_RESUME_RECT.contains(x, y) {
+            return Some(UiAction::PauseResume);
+        }
+        if PAUSE_MENU_RECT.contains(x, y) {
+            return Some(UiAction::PauseMainMenu);
+        }
         return None;
     }
 
@@ -621,9 +753,6 @@ pub fn hit_test(difficulty: Difficulty, paused: bool, x: f32, y: f32) -> Option<
 
     if CHECK_RECT.contains(x, y) {
         return Some(UiAction::Check);
-    }
-    if BACK_RECT.contains(x, y) {
-        return Some(UiAction::Back);
     }
     if UNDO_RECT.contains(x, y) {
         return Some(UiAction::Undo);
@@ -735,6 +864,7 @@ pub fn initialize_gameplay(app: &mut GameApp) {
             elapsed_secs: state.displayed_secs,
             toast_kind: state.toast_kind,
             victory_info: state.victory_info,
+            pure_classic_info_open: state.pure_classic_info_open,
         },
     );
     state.visual_dirty = false;
@@ -745,6 +875,7 @@ pub fn initialize_gameplay(app: &mut GameApp) {
         .world_mut()
         .world_mut()
         .insert(dir_entity, (state, snap));
+    flush_gameplay_audio(app);
 }
 
 /// Ingests logical canvas touches (`TouchPhase::Down`) across all screens.
@@ -778,6 +909,7 @@ pub fn process_gameplay_input(app: &mut GameApp) {
         {
             match action {
                 UiAction::Pause => paused = !paused,
+                UiAction::PauseResume => paused = false,
                 UiAction::MenuContinue => {
                     screen = Screen::DifficultySelect {
                         continue_only: true,
@@ -790,7 +922,10 @@ pub fn process_gameplay_input(app: &mut GameApp) {
                 }
                 UiAction::MenuHowTo => screen = Screen::HowToPlay,
                 UiAction::MenuSettings => screen = Screen::Settings,
-                UiAction::NavigateBack | UiAction::Back | UiAction::VictoryMenu => {
+                UiAction::NavigateBack
+                | UiAction::Back
+                | UiAction::PauseMainMenu
+                | UiAction::VictoryMenu => {
                     screen = Screen::MainMenu;
                     paused = false;
                 }
@@ -862,6 +997,7 @@ pub fn sync_gameplay_render(app: &mut GameApp) {
                 state.displayed_secs,
                 state.toast_kind,
                 state.victory_info,
+                state.pure_classic_info_open,
                 state.to_snapshot(),
             )
         })
@@ -878,6 +1014,7 @@ pub fn sync_gameplay_render(app: &mut GameApp) {
         displayed_secs,
         toast_kind,
         victory_info,
+        pure_classic_info_open,
         snapshot,
     )) = dirty_payload
     {
@@ -893,6 +1030,7 @@ pub fn sync_gameplay_render(app: &mut GameApp) {
                 elapsed_secs: displayed_secs,
                 toast_kind,
                 victory_info,
+                pure_classic_info_open,
             },
         );
         if let Ok(mut snap) = app
@@ -973,6 +1111,59 @@ pub fn apply_loaded_save(app: &mut GameApp, bytes: &[u8]) -> bool {
     };
     if applied {
         sync_gameplay_render(app);
+        flush_gameplay_audio(app);
     }
     applied
+}
+
+/// Drains pending SFX cues and mute toggles to `AudioHandle` with zero heap allocation.
+pub fn flush_gameplay_audio(app: &mut GameApp) {
+    let Some(dir_entity) = app.find_named("director").and_then(|id| app.entity(id)) else {
+        return;
+    };
+    let mut cue_buf = [SfxCue::Input; 8];
+    let (mute_dirty, cue_len, theme, audio_enabled) = {
+        let Ok(mut state) = app
+            .world_mut()
+            .world_mut()
+            .get::<&mut GameplayState>(dir_entity)
+        else {
+            return;
+        };
+        let mute_dirty = state.audio_haptics.take_mute_dirty();
+        let cue_len = state.audio_haptics.drain_sfx(&mut cue_buf);
+        (
+            mute_dirty,
+            cue_len,
+            state.save.settings.theme,
+            state.save.settings.audio_enabled,
+        )
+    };
+
+    if mute_dirty {
+        audio::sync_sfx_mute(app, audio_enabled);
+    }
+    if cue_len > 0 {
+        audio::dispatch_sfx(app, &cue_buf[..cue_len], theme, audio_enabled);
+    }
+}
+
+/// Drains pending hardware haptic cues into `out` with zero heap allocation.
+pub fn take_pending_haptics(app: &mut GameApp, out: &mut [HapticCue; 8]) -> usize {
+    let Some(dir_entity) = app.find_named("director").and_then(|id| app.entity(id)) else {
+        return 0;
+    };
+    let Ok(mut state) = app
+        .world_mut()
+        .world_mut()
+        .get::<&mut GameplayState>(dir_entity)
+    else {
+        return 0;
+    };
+    let count = state.audio_haptics.drain_haptics(out);
+    if state.save.settings.haptics_enabled {
+        count
+    } else {
+        0
+    }
 }
