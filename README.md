@@ -133,7 +133,7 @@ adb install -r app-arm64-v8a-release.apk
   ```bash
   git clone https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine.git ../MindPalace-The-Open-Game-Engine
   cargo install --path ../MindPalace-The-Open-Game-Engine/crates/mp_cli
-  git clone https://github.com/<your-username>/sudoku-legacy.git sudoku_legacy
+  git clone https://github.com/HCG-XI/sudoku-legacy.git sudoku_legacy
   cd sudoku_legacy
   ```
 
