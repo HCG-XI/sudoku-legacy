@@ -4,8 +4,13 @@ android/.gradle/
 android/build/
 android/app/build/
 android/local.properties
+*.apk
+*.aab
 
 # Signing material: keep the key and its passwords out of git
 android/keystore.properties
 *.jks
 *.keystore
+
+# Local scratch/snapshots
+.DS_Store
